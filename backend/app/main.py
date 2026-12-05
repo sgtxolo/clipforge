@@ -228,6 +228,24 @@ def download(cid: str, key: str = "preview"):
     return FileResponse(path, filename=f"{safe} ({e['aspect'].replace(':', 'x')}).mp4", media_type="video/mp4")
 
 
+@app.post("/api/clips/{cid}/reveal")
+def reveal(cid: str, request: Request, key: str = "preview"):
+    """Abre el Explorador de Windows con el MP4 seleccionado (solo desde el propio PC)."""
+    import os
+    import subprocess
+    if not request.client or request.client.host not in ("127.0.0.1", "::1"):
+        raise HTTPException(403, "Solo disponible desde el ordenador donde corre ClipForge")
+    c = db.get("clips", cid)
+    e = (c["exports"] or {}).get(key)
+    if not e:
+        raise HTTPException(404, "Ese formato aún no se ha exportado")
+    path = (config.DATA_DIR / e["url"].removeprefix("/media/")).resolve()
+    if os.name != "nt" or not path.exists():
+        raise HTTPException(404, "No se puede abrir la carpeta")
+    subprocess.Popen(["explorer", "/select,", str(path)])
+    return {"ok": True, "path": str(path)}
+
+
 # Interfaz compilada (frontend/dist) servida en la misma dirección
 DIST = config.ROOT / "frontend" / "dist"
 if DIST.exists():

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
-  X, ArrowLeft, Check, Ban, RotateCcw, Copy, Download, Save, Film, Info, GraduationCap, Eye, Play, Plus,
+  X, ArrowLeft, Check, Ban, RotateCcw, Copy, Download, Save, Film, Info, GraduationCap, Eye, Play, Plus, FolderOpen,
 } from 'lucide-react';
-import { api, downloadUrl, mediaUrl } from '../api.js';
+import { api, downloadUrl, getApiBase, mediaUrl } from '../api.js';
 import { useApp } from '../context.js';
 import { ScoreBadge, Chips, ProgressBar, Spinner } from './ui.jsx';
 import StylePicker from './StylePicker.jsx';
@@ -161,6 +161,29 @@ function ExportPanel({ clip, onReload, onWatch, exportLabel }) {
     } catch (e) { notify(e); }
   }
 
+  // Descarga fiable: se baja el archivo y se guarda desde la propia página (el atributo
+  // «download» lo ignoran los navegadores entre orígenes distintos, p. ej. la web de GitHub).
+  async function save(href, name) {
+    const safe = name.replace(/[\\/:*?"<>|¿¡]/g, '').slice(0, 90) || 'clip.mp4';
+    toast('Preparando la descarga…', 'ok');
+    try {
+      const r = await fetch(href);
+      if (!r.ok) throw new Error(`Error ${r.status}`);
+      const url = URL.createObjectURL(await r.blob());
+      const a = document.createElement('a');
+      a.href = url; a.download = safe;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) { toast(`No se pudo descargar: ${e.message}`, 'error'); }
+  }
+  const reveal = (key) => async () => {
+    try {
+      const r = await fetch(`${getApiBase()}/api/clips/${clip.id}/reveal?key=${encodeURIComponent(key)}`, { method: 'POST' });
+      if (!r.ok) throw new Error((await r.json()).detail || `Error ${r.status}`);
+      toast('Abierto en el Explorador de Windows', 'ok');
+    } catch (e) { toast(e.message, 'error'); }
+  };
+
   const result = job?.status === 'listo' ? job.result || {} : null;
   const resultHref = result ? (result.key ? downloadUrl(clip.id, result.key) : mediaUrl(result.url)) : null;
   const exportsList = Object.entries(clip.exports || {});
@@ -180,7 +203,9 @@ function ExportPanel({ clip, onReload, onWatch, exportLabel }) {
       </button>
       {running && <ProgressBar value={job.progress} label={`${job.status === 'en cola' ? 'En cola' : 'Renderizando'} · ${Math.round((job.progress || 0) * 100)}%`} />}
       {result && resultHref && (
-        <a className="btn btn-ok btn-block" href={resultHref} download><Download size={16} /> Descargar MP4</a>
+        <button className="btn btn-ok btn-block" onClick={() => save(resultHref, `${clip.title || 'clip'}.mp4`)}>
+          <Download size={16} /> Descargar MP4
+        </button>
       )}
       {job?.status === 'error' && <p className="error-text">{job.error || 'La exportación ha fallado'}</p>}
 
@@ -194,7 +219,8 @@ function ExportPanel({ clip, onReload, onWatch, exportLabel }) {
                 <span className="muted small">{fmtDate(e.created, true)}</span>
               </div>
               <button className="icon-btn" title="Ver" onClick={() => onWatch(key)}><Eye size={16} /></button>
-              <a className="icon-btn" title="Descargar" href={downloadUrl(clip.id, key)} download><Download size={16} /></a>
+              <button className="icon-btn" title="Descargar" onClick={() => save(downloadUrl(clip.id, key), `${clip.title || 'clip'} (${e.aspect}).mp4`)}><Download size={16} /></button>
+              <button className="icon-btn" title="Mostrar en la carpeta del PC" onClick={reveal(key)}><FolderOpen size={16} /></button>
             </div>
           ))}
         </div>
