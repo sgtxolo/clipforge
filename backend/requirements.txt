@@ -1,0 +1,16 @@
+﻿fastapi==0.115.6
+uvicorn[standard]==0.34.0
+python-multipart==0.0.20
+python-dotenv==1.0.1
+httpx==0.28.1
+numpy<2
+opencv-python-headless==4.10.0.84
+# mediapipe (opcional: solo CPUs con AVX2)
+faster-whisper==1.1.1
+ctranslate2==4.4.0  # 4.5+ exige AVX2 (FX-8350 no lo tiene) y cuDNN 9
+anthropic
+# DLL de CUDA 12 para la GPU (faster-whisper / CTranslate2)
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==8.9.7.29
+requests
+onnxruntime==1.19.2  # versiones nuevas fallan sin AVX2

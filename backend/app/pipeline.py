@@ -1,0 +1,169 @@
+"""Cola de trabajos: procesar proyectos y exportar clips (un trabajo cada vez)."""
+from __future__ import annotations
+
+import queue
+import threading
+import time
+import traceback
+from pathlib import Path
+
+from . import config, db, llm, select_clips, transcribe
+from .media import download, extract_audio, probe
+from .render import render
+
+_q: queue.Queue = queue.Queue()
+JOBS: dict[str, dict] = {}
+
+
+def _worker():
+    while True:
+        fn, args = _q.get()
+        try:
+            fn(*args)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+        finally:
+            _q.task_done()
+
+
+threading.Thread(target=_worker, daemon=True).start()
+
+
+def media_url(path: str | Path) -> str | None:
+    try:
+        rel = Path(path).resolve().relative_to(config.DATA_DIR)
+    except ValueError:  # archivo fuera de la carpeta de datos
+        return None
+    return "/media/" + rel.as_posix()
+
+
+def _set(pid, **kw):
+    db.update("projects", pid, **kw)
+
+
+def enqueue_project(pid: str) -> None:
+    _q.put((process_project, (pid,)))
+
+
+def process_project(pid: str) -> None:
+    p = db.get("projects", pid)
+    s = p["settings"] or {}
+    work = config.WORK / pid
+    work.mkdir(parents=True, exist_ok=True)
+    try:
+        src = p["video_path"]
+        if not src:
+            _set(pid, status="descargando", progress=0.02, message="Descargando el vídeo del enlace…")
+            src = str(download(p["source"], config.UPLOADS / pid))
+            _set(pid, video_path=src)
+        info = probe(src)
+        _set(pid, duration=info["duration"], width=info["width"], height=info["height"])
+        if not info["has_audio"]:
+            raise RuntimeError("El vídeo no tiene audio: no se puede transcribir.")
+
+        r0 = float(s.get("range_start") or 0)
+        r1 = float(s.get("range_end") or 0) or info["duration"]
+        r1 = min(r1, info["duration"])
+        if r1 - r0 < 10:
+            raise RuntimeError("El tramo a analizar es demasiado corto (mínimo 10 s).")
+
+        _set(pid, status="transcribiendo", progress=0.05, message="Extrayendo audio…")
+        wav = work / "audio.wav"
+        extract_audio(src, str(wav), r0, r1)
+        _set(pid, message="Cargando el modelo de transcripción…")
+        t0 = time.time()
+        tr = transcribe.transcribe(str(wav), s.get("language"), r0,
+                                   on_progress=lambda f: _set(pid, progress=0.08 + 0.5 * f,
+                                                              message=f"Transcribiendo… {int(f * 100)} %"))
+        tr["device"] = transcribe.device()
+        tr["seconds"] = round(time.time() - t0, 1)
+        _set(pid, transcript=tr)
+        if len(tr["words"]) < 20:
+            raise RuntimeError("Apenas se ha detectado voz en el vídeo.")
+
+        _set(pid, status="analizando", progress=0.6, message="Buscando los mejores momentos…")
+        s["detected_language"] = tr["language"]
+        discarded = db.query("SELECT * FROM clips WHERE status='descartado'")
+        learning = select_clips.learning_from_discards(discarded)
+        cands = select_clips.propose(tr["words"], s, learning)
+        if llm.available():
+            _set(pid, message="La IA está revisando los candidatos…")
+            cands = llm.review(cands, s)
+        if not cands:
+            raise RuntimeError("No he encontrado momentos que se entiendan solos con esa duración. "
+                               "Prueba con otra duración o un tramo más largo.")
+        ids = []
+        for c in cands:
+            cid = db.new_id()
+            ids.append(cid)
+            db.insert("clips", {
+                "id": cid, "project_id": pid, "start": c["start"], "end": c["end"],
+                "hook_start": c.get("hook_start"), "hook_end": c.get("hook_end"),
+                "score": c["score"], "scores": c["scores"], "explanations": c["explanations"],
+                "context_note": c.get("context_note"), "title": c["title"],
+                "description": c["description"], "hashtags": c["hashtags"], "text": c["text"],
+                "words": c["words"], "keywords": c["keywords"], "layout": "auto", "exports": {},
+                "status": "nuevo", "views": [],
+            })
+        _set(pid, settings={**s, "learning": {"count": learning["count"], "reasons": learning["reasons"],
+                                             "ai": llm.available()}})
+
+        top = ids[: config.AUTO_RENDER_TOP]
+        for i, cid in enumerate(top):
+            _set(pid, status="renderizando", progress=0.65 + 0.35 * i / len(top),
+                 message=f"Creando vista previa {i + 1} de {len(top)}…")
+            try:
+                export_clip(cid, "9:16", s.get("caption_style") or "impacto", s.get("layout") or "auto")
+            except Exception as e:  # noqa: BLE001
+                traceback.print_exc()
+                _set(pid, message=f"Aviso: falló la vista previa de un clip ({e})")
+        _set(pid, status="listo", progress=1.0,
+             message=f"{len(ids)} clips propuestos ({len(top)} con vista previa).")
+    except Exception as e:  # noqa: BLE001
+        traceback.print_exc()
+        _set(pid, status="error", error=str(e), message=str(e))
+
+
+def export_clip(cid: str, aspect: str, style: str, layout: str = "auto", manual_x: float | None = None,
+                job_id: str | None = None) -> dict:
+    c = db.get("clips", cid)
+    p = db.get("projects", c["project_id"])
+    out_dir = config.CLIPS / p["id"]
+    out_dir.mkdir(parents=True, exist_ok=True)
+    key = f"{aspect.replace(':', 'x')}_{style}_{layout}"
+    out = out_dir / f"{cid}_{key}.mp4"
+
+    def prog(f):
+        if job_id:
+            JOBS[job_id]["progress"] = f
+
+    r = render(p["video_path"], c, out, aspect, style, layout, work=config.WORK / p["id"],
+               manual_x=manual_x, on_progress=prog)
+    entry = {"url": media_url(r["path"]), "thumb": media_url(r["thumb"]), "aspect": aspect,
+             "style": style, "layout": r["layout"], "created": time.time()}
+    c = db.get("clips", cid)
+    ex = c["exports"] or {}
+    ex[key] = entry
+    if aspect == "9:16" and "preview" not in ex:
+        ex["preview"] = entry
+    db.update("clips", cid, exports=ex, layout=r["layout"] if c["layout"] == "auto" else c["layout"])
+    return entry
+
+
+def enqueue_export(cid: str, aspect: str, style: str, layout: str, manual_x: float | None = None) -> str:
+    jid = db.new_id()
+    JOBS[jid] = {"id": jid, "clip_id": cid, "status": "en cola", "progress": 0.0}
+
+    def job():
+        JOBS[jid]["status"] = "renderizando"
+        try:
+            JOBS[jid]["result"] = export_clip(cid, aspect, style, layout, manual_x, jid)
+            JOBS[jid]["status"] = "listo"
+            JOBS[jid]["progress"] = 1.0
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            JOBS[jid]["status"] = "error"
+            JOBS[jid]["error"] = str(e)
+
+    _q.put((job, ()))
+    return jid

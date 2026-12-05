@@ -1,0 +1,53 @@
+# Secretos y configuracion local
+.env
+.env.*
+!.env.example
+
+# Python
+backend/.venv/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.pyc
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Frontend
+frontend/node_modules/
+node_modules/
+frontend/dist/
+dist/
+*.tsbuildinfo
+.vite/
+
+# Datos y medios generados
+data/
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.m4a
+*.mp3
+*.wav
+*.srt
+*.ass
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+models/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Herramientas / sistema
+.claude/
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
