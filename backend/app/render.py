@@ -95,6 +95,61 @@ def get_analysis(src: str, clip: dict, work: Path, vw: int, vh: int) -> list[dic
     return s
 
 
+def _render_fast(src, clip, out: Path, aspect, style, words, info, on_progress=None) -> dict:
+    """Vídeo completo con fondo difuminado: todo en ffmpeg, sin pasar fotogramas por Python."""
+    OW, OH = SIZES.get(aspect, SIZES["9:16"])
+    segs = []
+    if clip.get("hook_start") is not None and clip.get("hook_end") is not None:
+        segs.append((clip["hook_start"], clip["hook_end"]))
+    segs.append((clip["start"], min(info["duration"], clip["end"] + 0.25)))
+    total = sum(e - s for s, e in segs)
+    base = min(s for s, _ in segs)
+    sub_words = subtitles.remap_words(words if words is not None else clip.get("words") or [], segs)
+    ass = subtitles.build_ass(sub_words, style, OW, OH, "low")
+    ass_path = out.with_suffix(".ass")
+    n = len(segs)
+    fc = ""
+    for i, (s, e) in enumerate(segs):
+        fc += f"[0:v]trim={s - base:.3f}:{e - base:.3f},setpts=PTS-STARTPTS,fps={OUT_FPS}[v{i}];"
+        if info["has_audio"]:
+            fc += f"[0:a]atrim={s - base:.3f}:{e - base:.3f},asetpts=PTS-STARTPTS[a{i}];"
+    fc += "".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[vc];"
+    fc += (f"[vc]split[x][y];[x]scale={OW}:{OH}:force_original_aspect_ratio=increase,crop={OW}:{OH},"
+           f"boxblur=24:6,eq=brightness=-0.18[bg];"
+           f"[y]scale={OW}:{OH}:force_original_aspect_ratio=decrease:flags=bicubic[fg];"
+           f"[bg][fg]overlay=(W-w)/2:(H-h)/2[vo]")
+    if ass:
+        ass_path.write_text(ass, encoding="utf-8")
+        fc += f";[vo]ass={ass_path.name}[vout]"
+    else:
+        fc += ";[vo]null[vout]"
+    cmd = [which("ffmpeg"), "-y", "-v", "error", "-progress", "pipe:1", "-nostats", "-ss", f"{max(0, base):.3f}",
+           "-t", f"{max(e for _, e in segs) - base:.3f}", "-i", src]
+    if info["has_audio"]:
+        fc += ";" + "".join(f"[a{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1,loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
+        cmd += ["-filter_complex", fc, "-map", "[vout]", "-map", "[aout]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
+    else:
+        cmd += ["-filter_complex", fc, "-map", "[vout]"]
+    cmd += encoder_args() + ["-movflags", "+faststart", out.name]
+    errf = out.with_suffix(".log")
+    with open(errf, "wb") as ef:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=ef, cwd=str(out.parent), creationflags=NO_WINDOW)
+        for line in p.stdout:
+            if line.startswith(b"out_time_us=") and on_progress:
+                try:
+                    on_progress(min(0.99, int(line.split(b"=")[1]) / 1e6 / total))
+                except ValueError:
+                    pass
+        rc = p.wait()
+    if rc != 0:
+        raise RuntimeError(f"ffmpeg no pudo generar el clip: {errf.read_text(errors='replace')[-1200:]}")
+    errf.unlink(missing_ok=True)
+    thumb = out.with_suffix(".jpg")
+    run([which("ffmpeg"), "-y", "-v", "error", "-ss", f"{min(1.5, total / 3):.2f}", "-i", str(out),
+         "-frames:v", "1", "-vf", "scale=360:-2", str(thumb)])
+    return {"path": str(out), "thumb": str(thumb), "layout": "fit", "aspect": aspect, "style": style}
+
+
 def render(src: str, clip: dict, out: Path, aspect: str = "9:16", style: str = "impacto",
            layout: str | None = None, words: list[dict] | None = None, work: Path | None = None,
            manual_x: float | None = None, on_progress=None) -> dict:
@@ -103,6 +158,8 @@ def render(src: str, clip: dict, out: Path, aspect: str = "9:16", style: str = "
     OW, OH = SIZES.get(aspect, SIZES["9:16"])
     work = work or out.parent
     work.mkdir(parents=True, exist_ok=True)
+    if layout in ("fit", "fullframe"):
+        return _render_fast(src, clip, out, aspect, style, words, info, on_progress)
     samples = get_analysis(src, clip, work, vw, vh)
     lay = layout if layout and layout != "auto" else reframe.suggest_layout(samples)
     if aspect == "16:9" and vw / vh >= 1.6 and lay in ("follow", "split", "screencam"):

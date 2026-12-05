@@ -33,7 +33,7 @@ ANTHROPIC_MODEL = _get("ANTHROPIC_MODEL", "claude-haiku-5-5")
 
 # Render
 VIDEO_ENCODER = _get("VIDEO_ENCODER", "auto")  # auto | h264_nvenc | libx264
-AUTO_RENDER_TOP = int(_get("AUTO_RENDER_TOP", "8"))
+AUTO_RENDER_TOP = int(_get("AUTO_RENDER_TOP", "3"))
 
 # Orígenes web permitidos (GitHub Pages, etc.), separados por comas
 EXTRA_ORIGINS = [o.strip() for o in _get("CORS_ORIGINS").split(",") if o.strip()]

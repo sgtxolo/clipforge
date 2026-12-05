@@ -1,6 +1,7 @@
 """Cola de trabajos: procesar proyectos y exportar clips (un trabajo cada vez)."""
 from __future__ import annotations
 
+import itertools
 import queue
 import threading
 import time
@@ -11,13 +12,20 @@ from . import config, db, highlights, llm, select_clips, transcribe
 from .media import download, extract_audio, probe
 from .render import render
 
-_q: queue.Queue = queue.Queue()
+_q: queue.PriorityQueue = queue.PriorityQueue()
+_seq = itertools.count()
 JOBS: dict[str, dict] = {}
+# Prioridad: 0 = lo que pide el usuario (exportar), 1 = procesar proyecto, 2 = vistas previas automáticas
+P_USER, P_PROJECT, P_AUTO = 0, 1, 2
+
+
+def _put(prio: int, fn, args=()):
+    _q.put((prio, next(_seq), fn, args))
 
 
 def _worker():
     while True:
-        fn, args = _q.get()
+        _, _, fn, args = _q.get()
         try:
             fn(*args)
         except Exception:  # noqa: BLE001
@@ -42,7 +50,7 @@ def _set(pid, **kw):
 
 
 def enqueue_project(pid: str) -> None:
-    _q.put((process_project, (pid,)))
+    _put(P_PROJECT, process_project, (pid,))
 
 
 def process_project(pid: str) -> None:
@@ -118,17 +126,20 @@ def process_project(pid: str) -> None:
         _set(pid, settings={**s, "learning": {"count": learning["count"], "reasons": learning["reasons"],
                                              "ai": llm.available()}})
 
+        # Los clips ya se pueden ver y exportar; las vistas previas se hacen después y con menos prioridad
         top = ids[: config.AUTO_RENDER_TOP]
-        for i, cid in enumerate(top):
-            _set(pid, status="renderizando", progress=0.65 + 0.35 * i / len(top),
-                 message=f"Creando vista previa {i + 1} de {len(top)}…")
-            try:
-                export_clip(cid, "9:16", s.get("caption_style") or "impacto", s.get("layout") or "auto")
-            except Exception as e:  # noqa: BLE001
-                traceback.print_exc()
-                _set(pid, message=f"Aviso: falló la vista previa de un clip ({e})")
+        lay = s.get("layout") or "auto"
+        if gameplay and lay == "auto":
+            lay = "fit"
         _set(pid, status="listo", progress=1.0,
-             message=f"{len(ids)} clips propuestos ({len(top)} con vista previa).")
+             message=f"{len(ids)} clips propuestos. Creando vista previa de los {len(top)} mejores en segundo plano…")
+        for cid in top:
+            def prev(cid=cid):
+                try:
+                    export_clip(cid, "9:16", s.get("caption_style") or "impacto", lay)
+                except Exception:  # noqa: BLE001
+                    traceback.print_exc()
+            _put(P_AUTO, prev)
     except Exception as e:  # noqa: BLE001
         traceback.print_exc()
         _set(pid, status="error", error=str(e), message=str(e))
@@ -175,5 +186,5 @@ def enqueue_export(cid: str, aspect: str, style: str, layout: str, manual_x: flo
             JOBS[jid]["status"] = "error"
             JOBS[jid]["error"] = str(e)
 
-    _q.put((job, ()))
+    _put(P_USER, job)
     return jid
