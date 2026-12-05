@@ -48,11 +48,53 @@ def _audio_curve(wav_path: str) -> tuple[np.ndarray, np.ndarray]:
     return 20 * np.log10(rms + 1e-6), peak
 
 
-def _motion_curve(src: str, start: float, end: float, total_bins: int, on_progress=None) -> np.ndarray:
+def detect_region(src: str, start: float, end: float) -> tuple[float, float, float, float] | None:
+    """Zona del fotograma donde de verdad pasa algo (x, y, w, h normalizados).
+
+    Muchos directos/gameplays llevan paneles fijos (logo, cámara, chat). Se miden ~60 fotogramas
+    repartidos por el vídeo y se queda con el bloque que más cambia. None = todo el fotograma."""
+    w, h = 160, 96
+    n = 60
+    cmd = [media.which("ffmpeg"), "-v", "error", "-ss", str(start), "-t", str(end - start), "-i", src, "-an",
+           "-vf", f"fps={n}/{max(1.0, end - start)},scale={w}:{h},format=gray", "-frames:v", str(n),
+           "-f", "rawvideo", "-"]
+    r = subprocess.run(cmd, capture_output=True, creationflags=media.NO_WINDOW)
+    arr = np.frombuffer(r.stdout, dtype=np.uint8)
+    k = len(arr) // (w * h)
+    if k < 12:
+        return None
+    sd = arr[: k * w * h].reshape(k, h, w).astype(np.float32).std(axis=0)
+
+    def longest(profile: np.ndarray) -> tuple[int, int]:
+        on = profile > 0.55 * np.percentile(profile, 90)
+        best, cur, s0 = (0, 0), 0, 0
+        for i, v in enumerate(list(on) + [False]):
+            if v and cur == 0:
+                s0 = i
+            cur = cur + 1 if v else 0
+            if not v and i > 0 and on[i - 1] and (i - s0) > best[1] - best[0]:
+                best = (s0, i)
+        return best
+
+    y0, y1 = longest(np.convolve(sd.mean(axis=1), np.ones(3) / 3, mode="same"))
+    x0, x1 = longest(np.convolve(sd[y0:y1].mean(axis=0), np.ones(3) / 3, mode="same"))
+    if y1 <= y0 or x1 <= x0:
+        return None
+    reg = (x0 / w, y0 / h, (x1 - x0) / w, (y1 - y0) / h)
+    if reg[2] * reg[3] > 0.85 or reg[2] < 0.3 or reg[3] < 0.2:  # casi todo el cuadro: no recortar
+        return None
+    # margen mínimo para no cortar justo al borde
+    x, y = max(0, reg[0] - 0.005), max(0, reg[1] - 0.005)
+    return (round(x, 4), round(y, 4), round(min(1 - x, reg[2] + 0.01), 4), round(min(1 - y, reg[3] + 0.01), 4))
+
+
+def _motion_curve(src: str, start: float, end: float, total_bins: int, on_progress=None,
+                  region=None) -> np.ndarray:
     """Diferencia media entre fotogramas (64x36, gris) a 4 fps, agregada por punto de la curva."""
     w, h = 64, 36
+    crop = (f"crop=iw*{region[2]}:ih*{region[3]}:iw*{region[0]}:ih*{region[1]}," if region else "")
     cmd = [media.which("ffmpeg"), "-v", "error", "-ss", str(start), "-t", str(end - start), "-i", src,
-           "-an", "-vf", f"fps={VIDEO_FPS},scale={w}:{h},format=gray", "-f", "rawvideo", "-"]
+           "-an", "-vf", f"{crop}fps={VIDEO_FPS},scale={w}:{h},format=gray", "-f", "rawvideo", "-"]
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=media.NO_WINDOW)
     size = w * h
     prev = None
@@ -123,12 +165,16 @@ def _word_curve(words: list[dict], t0: float, n: int) -> tuple[np.ndarray, dict[
 def analyze(src: str, wav: str, t0: float, t1: float, words: list[dict], on_progress=None) -> dict:
     db, peak = _audio_curve(wav)
     n = len(db)
-    motion = _motion_curve(src, t0, t1, n, on_progress)
+    region = detect_region(src, t0, t1)
+    motion = _motion_curve(src, t0, t1, n, on_progress, region)
     wc, hits = _word_curve(words, t0, n)
     za, zm, zw = _z(db), _z(motion), _smooth(wc, 5) * 1.0
-    e = 0.40 * za + 0.35 * zm + 0.25 * np.clip(zw * 2.0, 0, 8)
+    # Pico de audio corto (disparo, explosión, grito) vale más que un volumen alto sostenido (música)
+    onset = np.clip(np.diff(db, prepend=db[0]), 0, None)
+    zo = _z(onset, 60)
+    e = 0.30 * za + 0.15 * zo + 0.30 * zm + 0.25 * np.clip(zw * 2.0, 0, 8)
     return {"t0": t0, "n": n, "db": db, "motion": motion, "za": za, "zm": zm, "zw": np.clip(zw * 2, 0, 8),
-            "e": _smooth(e, 5), "hits": hits, "peak": peak}
+            "e": _smooth(e, 5), "hits": hits, "peak": peak, "region": region}
 
 
 def _mmss(t: float) -> str:
@@ -143,8 +189,9 @@ def propose(an: dict, words: list[dict], settings: dict, learning: dict | None =
     if learning and learning.get("max_len"):
         hi = max(lo + 4, min(hi, learning["max_len"]))
     total = n * STEP
-    limit = max(3, min(20, int(total / 60 * 1.2) + 2))
-    thr = max(float(np.mean(e) + 0.9 * np.std(e)), 1.0)
+    limit = max(3, min(12, int(total / 60 / 3) + 2))  # ~1 cada 3 min: pocos y buenos
+    emax = float(e.max()) if len(e) else 1.0
+    thr = max(float(np.mean(e) + 1.4 * np.std(e)), 0.55 * emax, 0.5)
     work = e.copy()
     gap = int(max(ideal * 0.8, 15) / STEP)
     picks: list[int] = []
@@ -192,7 +239,9 @@ def propose(an: dict, words: list[dict], settings: dict, learning: dict | None =
         else:
             kind, emoji = "Momento destacado", "⚡"
         kw_hit = [k for k in kws if k in strip_accents(text.lower())]
-        score = int(max(0, min(99, round(52 + 7.5 * float(e[i]) + (6 if kw_hit else 0)))))
+        # La nota refleja cuánto destaca frente al mejor momento del vídeo (para que el orden signifique algo)
+        rel = float(e[i]) / (emax or 1.0)
+        score = int(max(0, min(99, round(45 + 50 * rel ** 2 + (5 if kw_hit else 0)))))
         sc = lambda z, m=22, b=28: int(max(0, min(100, b + m * z)))  # noqa: E731
         expl = {
             "gancho": (f"Cambio visual {mot_x:.1f}× por encima de lo normal." if zm > 0.8

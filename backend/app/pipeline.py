@@ -99,6 +99,7 @@ def process_project(pid: str) -> None:
             an = highlights.analyze(src, str(wav), r0, r1, tr["words"],
                                     on_progress=lambda f: _set(pid, progress=0.6 + 0.05 * f,
                                                                message=f"Analizando acción… {int(f * 100)} %"))
+            s["game_region"] = an.get("region")
             cands = highlights.propose(an, tr["words"], s, learning)
         else:
             cands = select_clips.propose(tr["words"], s, learning)
@@ -159,7 +160,8 @@ def export_clip(cid: str, aspect: str, style: str, layout: str = "auto", manual_
             JOBS[job_id]["progress"] = f
 
     r = render(p["video_path"], c, out, aspect, style, layout, work=config.WORK / p["id"],
-               manual_x=manual_x, on_progress=prog)
+               manual_x=manual_x, on_progress=prog,
+               region=(p["settings"] or {}).get("game_region"))
     entry = {"url": media_url(r["path"]), "thumb": media_url(r["thumb"]), "aspect": aspect,
              "style": style, "layout": r["layout"], "created": time.time()}
     c = db.get("clips", cid)

@@ -95,7 +95,7 @@ def get_analysis(src: str, clip: dict, work: Path, vw: int, vh: int) -> list[dic
     return s
 
 
-def _render_fast(src, clip, out: Path, aspect, style, words, info, on_progress=None) -> dict:
+def _render_fast(src, clip, out: Path, aspect, style, words, info, on_progress=None, region=None) -> dict:
     """Vídeo completo con fondo difuminado: todo en ffmpeg, sin pasar fotogramas por Python."""
     OW, OH = SIZES.get(aspect, SIZES["9:16"])
     segs = []
@@ -114,6 +114,8 @@ def _render_fast(src, clip, out: Path, aspect, style, words, info, on_progress=N
         if info["has_audio"]:
             fc += f"[0:a]atrim={s - base:.3f}:{e - base:.3f},asetpts=PTS-STARTPTS[a{i}];"
     fc += "".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[vc];"
+    if region:
+        fc += f"[vc]crop=trunc(iw*{region[2]}/2)*2:trunc(ih*{region[3]}/2)*2:iw*{region[0]}:ih*{region[1]}[vc];"
     fc += (f"[vc]split[x][y];[x]scale={OW}:{OH}:force_original_aspect_ratio=increase,crop={OW}:{OH},"
            f"boxblur=24:6,eq=brightness=-0.18[bg];"
            f"[y]scale={OW}:{OH}:force_original_aspect_ratio=decrease:flags=bicubic[fg];"
@@ -152,14 +154,14 @@ def _render_fast(src, clip, out: Path, aspect, style, words, info, on_progress=N
 
 def render(src: str, clip: dict, out: Path, aspect: str = "9:16", style: str = "impacto",
            layout: str | None = None, words: list[dict] | None = None, work: Path | None = None,
-           manual_x: float | None = None, on_progress=None) -> dict:
+           manual_x: float | None = None, on_progress=None, region=None) -> dict:
     info = probe(src)
     vw, vh = info["width"], info["height"]
     OW, OH = SIZES.get(aspect, SIZES["9:16"])
     work = work or out.parent
     work.mkdir(parents=True, exist_ok=True)
     if layout in ("fit", "fullframe"):
-        return _render_fast(src, clip, out, aspect, style, words, info, on_progress)
+        return _render_fast(src, clip, out, aspect, style, words, info, on_progress, region)
     samples = get_analysis(src, clip, work, vw, vh)
     lay = layout if layout and layout != "auto" else reframe.suggest_layout(samples)
     if aspect == "16:9" and vw / vh >= 1.6 and lay in ("follow", "split", "screencam"):
