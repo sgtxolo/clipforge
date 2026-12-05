@@ -49,17 +49,23 @@ function Player({ clip, sel, setSel, exportLabel }) {
 /* ---------- Scores ---------- */
 function ScoreBreakdown({ clip }) {
   const ex = clip.explanations || {};
+  const game = !!ex.tipo;
+  const dims = game
+    ? [['gancho', 'Acción en pantalla'], ['fluidez', 'Volumen / grito'], ['valor', 'Reacción en voz']]
+    : DIMS;
   return (
     <section className="d-section">
       <div className="d-score-head">
         <ScoreBadge score={clip.score} size="lg" />
         <div>
-          <h3>Puntuación viral</h3>
-          <span className="muted small">Estimación de ClipForge según gancho, fluidez, valor y tendencia</span>
+          <h3>{game ? 'Puntuación de momento' : 'Puntuación viral'}</h3>
+          <span className="muted small">
+            {game ? ex.tipo : 'Estimación de ClipForge según gancho, fluidez, valor y tendencia'}
+          </span>
         </div>
       </div>
       <div className="bars">
-        {DIMS.map(([k, label]) => {
+        {dims.map(([k, label]) => {
           const v = Math.round(clip.scores?.[k] ?? 0);
           return (
             <div className="bar-item" key={k}>

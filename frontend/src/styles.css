@@ -247,3 +247,8 @@ textarea.input { resize: vertical; min-height: 80px; }
   .toasts { left: 12px; right: 12px; bottom: 84px; } .toast { max-width: none; }
   .project-head { flex-direction: column; }
 }
+
+/* campo de enlace a todo el ancho */
+.link-field { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg2); color: var(--muted); }
+.link-field input { flex: 1; min-width: 0; width: 100%; padding: 13px 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; }
+.link-field:focus-within { border-color: var(--accent); }

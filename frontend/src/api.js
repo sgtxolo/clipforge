@@ -13,7 +13,9 @@ const clean = (v) => (v || '').trim().replace(/\/+$/, '');
 export function getApiBase() {
   const stored = localStorage.getItem(STORAGE_KEY);
   if (stored !== null) return clean(stored);
-  return isLocalHost() ? '' : DEFAULT_SERVER;
+  // En localhost o abierto desde el propio servidor por IP de la red (móvil): mismo origen
+  const own = isLocalHost() || (location.protocol === 'http:' && location.port === '8000');
+  return own ? '' : DEFAULT_SERVER;
 }
 export const getStoredApi = () => localStorage.getItem(STORAGE_KEY);
 export function setApiBase(value) {

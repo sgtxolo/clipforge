@@ -7,7 +7,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import config, db, llm, select_clips, transcribe
+from . import config, db, highlights, llm, select_clips, transcribe
 from .media import download, extract_audio, probe
 from .render import render
 
@@ -78,19 +78,29 @@ def process_project(pid: str) -> None:
         tr["device"] = transcribe.device()
         tr["seconds"] = round(time.time() - t0, 1)
         _set(pid, transcript=tr)
-        if len(tr["words"]) < 20:
+        gameplay = s.get("video_type") == "gameplay"
+        if len(tr["words"]) < 20 and not gameplay:
             raise RuntimeError("Apenas se ha detectado voz en el vídeo.")
 
         _set(pid, status="analizando", progress=0.6, message="Buscando los mejores momentos…")
         s["detected_language"] = tr["language"]
         discarded = db.query("SELECT * FROM clips WHERE status='descartado'")
         learning = select_clips.learning_from_discards(discarded)
-        cands = select_clips.propose(tr["words"], s, learning)
-        if llm.available():
-            _set(pid, message="La IA está revisando los candidatos…")
-            cands = llm.review(cands, s)
+        if gameplay:
+            _set(pid, message="Analizando imagen y audio para detectar la acción…")
+            an = highlights.analyze(src, str(wav), r0, r1, tr["words"],
+                                    on_progress=lambda f: _set(pid, progress=0.6 + 0.05 * f,
+                                                               message=f"Analizando acción… {int(f * 100)} %"))
+            cands = highlights.propose(an, tr["words"], s, learning)
+        else:
+            cands = select_clips.propose(tr["words"], s, learning)
+            if llm.available():
+                _set(pid, message="La IA está revisando los candidatos…")
+                cands = llm.review(cands, s)
         if not cands:
-            raise RuntimeError("No he encontrado momentos que se entiendan solos con esa duración. "
+            raise RuntimeError("No he encontrado momentos destacados. Prueba con otro tramo o duración."
+                               if gameplay else
+                               "No he encontrado momentos que se entiendan solos con esa duración. "
                                "Prueba con otra duración o un tramo más largo.")
         ids = []
         for c in cands:
