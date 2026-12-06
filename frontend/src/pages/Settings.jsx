@@ -19,10 +19,49 @@ function HealthInfo({ h }) {
   );
 }
 
+function CredForm({ p, view, onSaved }) {
+  const { notify, toast } = useApp();
+  const [id, setId] = useState(view?.client_id || '');
+  const [secret, setSecret] = useState('');
+  const [privacy, setPrivacy] = useState(view?.privacy || '');
+  const opts = p === 'youtube' ? ['private', 'unlisted', 'public'] : ['SELF_ONLY', 'FOLLOWER_OF_CREATOR', 'MUTUAL_FOLLOW_FRIENDS', 'PUBLIC_TO_EVERYONE'];
+  const save = async () => {
+    try {
+      await api.saveCredentials({ platform: p, client_id: id.trim(), client_secret: secret.trim() || undefined, privacy: privacy || undefined });
+      setSecret(''); toast('Credenciales guardadas', 'ok'); onSaved();
+    } catch (e) { notify(e); }
+  };
+  return (
+    <details className="cred">
+      <summary>{p === 'youtube' ? 'Credenciales de Google (YouTube)' : 'Credenciales de TikTok'}</summary>
+      <label className="field-label">{p === 'youtube' ? 'ID de cliente' : 'Client key'}</label>
+      <input className="input" value={id} onChange={(e) => setId(e.target.value)} spellCheck={false} />
+      <label className="field-label">{p === 'youtube' ? 'Secreto de cliente' : 'Client secret'}</label>
+      <input className="input" type="password" value={secret} onChange={(e) => setSecret(e.target.value)}
+        placeholder={view?.has_secret ? 'Guardado (vacío = no cambiar)' : ''} autoComplete="off" />
+      <label className="field-label">Visibilidad al subir</label>
+      <select className="input" value={privacy} onChange={(e) => setPrivacy(e.target.value)}>
+        <option value="">Por defecto</option>
+        {opts.map((o) => <option key={o} value={o}>{o}</option>)}
+      </select>
+      <label className="field-label">URL de redirección (cópiala en la consola del proveedor)</label>
+      <div className="row">
+        <input className="input" readOnly value={view?.redirect || ''} />
+        <button className="btn btn-ghost btn-sm" onClick={() => { navigator.clipboard?.writeText(view?.redirect || ''); toast('Copiada', 'ok'); }}>Copiar</button>
+      </div>
+      <button className="btn btn-primary btn-sm" onClick={save}><Save size={14} /> Guardar credenciales</button>
+    </details>
+  );
+}
+
 function Accounts() {
   const { conn, notify, toast } = useApp();
   const [st, setSt] = useState(null);
-  const load = () => api.connections().then(setSt).catch(() => setSt(null));
+  const [cr, setCr] = useState(null);
+  const load = () => {
+    api.connections().then(setSt).catch(() => setSt(null));
+    api.credentials().then(setCr).catch(() => setCr(null));
+  };
   useEffect(() => { if (conn.state === 'online') load(); }, [conn.state]); // eslint-disable-line
   if (conn.state !== 'online') return null;
   const connect = (p) => { window.open(`${getApiBase()}/api/auth/${p}/start`, '_blank'); toast('Termina el permiso en la pestaña nueva y vuelve aquí', 'ok'); };
@@ -34,18 +73,39 @@ function Accounts() {
       {st && ['youtube', 'tiktok'].map((p) => (
         <div key={p} className="acct">
           <div><strong>{st[p].label}</strong>
-            <span className="muted small">{st[p].connected ? 'Conectado' : st[p].configured ? 'Listo para conectar' : 'Faltan las claves en el archivo .env'}</span>
+            <span className="muted small">{st[p].connected ? 'Conectado' : st[p].configured ? 'Listo para conectar' : 'Faltan las credenciales: rellénalas abajo'}</span>
             <span className="muted small">Visibilidad al subir: {st[p].privacy}</span></div>
           {st[p].connected
             ? <button className="btn btn-ghost btn-sm" onClick={() => off(p)}>Desconectar</button>
             : <button className="btn btn-primary btn-sm" disabled={!st[p].configured} onClick={() => connect(p)}>Conectar</button>}
         </div>
       ))}
+      {cr && ['youtube', 'tiktok'].map((p) => <CredForm key={p + (cr[p]?.client_id || '')} p={p} view={cr[p]} onSaved={load} />)}
       <ol className="help-list">
-        <li><strong>YouTube:</strong> crea un proyecto en Google Cloud, activa «YouTube Data API v3» y crea credenciales OAuth (aplicación web) con la redirección <code>http://127.0.0.1:8000/api/auth/youtube/callback</code>. Pon <code>GOOGLE_CLIENT_ID</code> y <code>GOOGLE_CLIENT_SECRET</code> en <code>.env</code>. Hasta que Google verifique la app, los vídeos subidos por API quedan en privado.</li>
-        <li><strong>TikTok:</strong> crea una app en developers.tiktok.com con «Content Posting API» y la redirección <code>http://127.0.0.1:8000/api/auth/tiktok/callback</code>. Pon <code>TIKTOK_CLIENT_KEY</code> y <code>TIKTOK_CLIENT_SECRET</code> en <code>.env</code>. Hasta que TikTok audite la app, solo permite publicar en privado.</li>
-        <li>Reinicia ClipForge después de editar <code>.env</code>.</li>
+        <li><strong>YouTube:</strong> crea un proyecto en Google Cloud, activa «YouTube Data API v3» y crea credenciales OAuth (aplicación web) con la redirección <code>http://127.0.0.1:8000/api/auth/youtube/callback</code>. Pega el ID y el secreto en el formulario de arriba. Hasta que Google verifique la app, los vídeos subidos por API quedan en privado.</li>
+        <li><strong>TikTok:</strong> crea una app en developers.tiktok.com con «Content Posting API» y la redirección <code>http://127.0.0.1:8000/api/auth/tiktok/callback</code>. Pega la client key y el secreto en el formulario de arriba. Hasta que TikTok audite la app, solo permite publicar en privado.</li>
+        <li>Las credenciales se guardan solo en este equipo (carpeta de datos), no en el código. No hace falta reiniciar.</li>
       </ol>
+    </section>
+  );
+}
+
+function AiKey() {
+  const { conn, notify, toast } = useApp();
+  const [v, setV] = useState(null);
+  const [key, setKey] = useState('');
+  const load = () => api.ai().then(setV).catch(() => setV(null));
+  useEffect(() => { if (conn.state === 'online') load(); }, [conn.state]); // eslint-disable-line
+  if (conn.state !== 'online' || !v) return null;
+  const save = async () => {
+    try { await api.saveAi({ api_key: key.trim() || undefined }); setKey(''); toast('Clave guardada', 'ok'); load(); } catch (e) { notify(e); }
+  };
+  return (
+    <section className="card">
+      <h2 className="panel-title">Claude (revisión de jugadas)</h2>
+      <p className="muted small">{v.has_key ? 'Clave guardada.' : 'Sin clave.'} Modelo: {v.model}. La clave se guarda solo en este equipo y se usa únicamente al marcar «Revisar con Claude» en Crear. Se envían a Anthropic fotogramas pequeños y la transcripción de los candidatos, no el vídeo entero.</p>
+      <input className="input" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Clave de la API de Anthropic (sk-ant-…)" autoComplete="off" />
+      <button className="btn btn-primary btn-sm" onClick={save} disabled={!key.trim()}><Save size={14} /> Guardar clave</button>
     </section>
   );
 }
@@ -106,6 +166,7 @@ export default function Settings() {
       </section>
 
       <Accounts />
+      <AiKey />
 
       <section className="card">
         <h2 className="panel-title">

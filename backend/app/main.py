@@ -75,7 +75,7 @@ async def create_project(
     language: str = Form("es"), duration: str = Form("auto"), video_type: str = Form("podcast"),
     keywords: str = Form(""), hook: str = Form("true"), range_start: float = Form(0),
     range_end: float = Form(0), caption_style: str = Form("impacto"), layout: str = Form("auto"),
-    recipe: str = Form(""),
+    recipe: str = Form(""), ai_review: str = Form("false"),
 ):
     if not file and not url.strip():
         raise HTTPException(400, "Sube un archivo o pega un enlace.")
@@ -92,10 +92,27 @@ async def create_project(
         "id": pid, "name": name or (file.filename if file else url.strip()), "source": url.strip() or file.filename,
         "video_path": video_path, "status": "en cola", "progress": 0, "message": "En cola…",
         "settings": {**_settings(language, duration, video_type, keywords, hook, range_start, range_end,
-                                 caption_style, layout), **({"recipe": json.loads(recipe)} if recipe.strip() else {})},
+                                 caption_style, layout), **({"recipe": json.loads(recipe)} if recipe.strip() else {}),
+                     "ai_review": ai_review in ("true", "1", "on")},
     })
     pipeline.enqueue_project(pid)
     return db.get("projects", pid)
+
+
+class AiBody(BaseModel):
+    api_key: str | None = None
+    model: str | None = None
+
+
+@app.get("/api/ai")
+def get_ai():
+    return llm.ai_view()
+
+
+@app.put("/api/ai")
+def put_ai(b: AiBody):
+    llm.save_ai(b.api_key, b.model)
+    return llm.ai_view()
 
 
 @app.get("/api/recipes")
@@ -314,6 +331,26 @@ async def upload_music(file: UploadFile = File(...)):
 # ------------------------------------------------------------ publicación y calendario
 @app.get("/api/publish/connections")
 def publish_connections():
+    return publisher.status()
+
+
+class CredBody(BaseModel):
+    platform: str
+    client_id: str
+    client_secret: str | None = None
+    privacy: str | None = None
+
+
+@app.get("/api/publish/credentials")
+def publish_creds():
+    return publisher.creds_view()
+
+
+@app.put("/api/publish/credentials")
+def publish_creds_save(b: CredBody):
+    if b.platform not in ("youtube", "tiktok"):
+        raise HTTPException(400, "Plataforma no admitida")
+    publisher.save_creds(b.platform, b.client_id, b.client_secret, b.privacy)
     return publisher.status()
 
 

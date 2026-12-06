@@ -66,6 +66,7 @@ export default function Create() {
     fd.append('name', f.name.trim() || (file ? file.name.replace(/\.[^.]+$/, '') : 'Vídeo enlazado'));
     ['language', 'duration', 'video_type', 'keywords', 'caption_style', 'layout'].forEach((k) => fd.append(k, f[k]));
     fd.append('hook', f.hook ? 'true' : 'false');
+    fd.append('ai_review', f.ai_review ? 'true' : 'false');
     if (rcfg) fd.append('recipe', JSON.stringify(rcfg));
     fd.append('range_start', String(start));
     fd.append('range_end', String(end));
@@ -124,6 +125,10 @@ export default function Create() {
             )}
           </div>
 
+          <label className="check" style={{ display: 'flex', gap: 8, margin: '12px 0' }}>
+            <input type="checkbox" checked={!!f.ai_review} onChange={(e) => setF({ ...f, ai_review: e.target.checked })} />
+            <span><strong>Revisar con Claude</strong> — mira cada jugada (imagen + voz), descarta el relleno y ajusta cortes y títulos. Necesita tu clave en Ajustes; usa tu saldo de la API.</span>
+          </label>
           {rcfg && <RecipePanel recipes={recipes} recipeId={recipeId} onPick={pickRecipe} cfg={rcfg} setCfg={setRcfg} />}
 
           <div className="or"><span>o pega un enlace</span></div>

@@ -35,6 +35,44 @@ PLATFORMS = {"youtube": "YouTube Shorts", "tiktok": "TikTok", "simulado": "Simul
 
 
 # --------------------------------------------------------------- credenciales
+CREDS = config.DATA_DIR / "credentials.json"
+CRED_KEYS = {"youtube": ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "YOUTUBE_PRIVACY"),
+             "tiktok": ("TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "TIKTOK_PRIVACY")}
+
+
+def _cred(name: str, default: str = "") -> str:
+    """Claves guardadas desde la propia app (credentials.json); si no hay, las del archivo .env."""
+    try:
+        v = json.loads(CREDS.read_text("utf-8")).get(name)
+    except Exception:  # noqa: BLE001
+        v = None
+    return v or config._get(name, default)
+
+
+def save_creds(platform: str, client_id: str, secret: str | None, privacy: str | None) -> None:
+    idk, sk, pk = CRED_KEYS[platform]
+    try:
+        d = json.loads(CREDS.read_text("utf-8"))
+    except Exception:  # noqa: BLE001
+        d = {}
+    d[idk] = client_id.strip()
+    if secret:                      # vacío = conservar la que ya hay
+        d[sk] = secret.strip()
+    if privacy:
+        d[pk] = privacy
+    with _lock:
+        CREDS.write_text(json.dumps(d), "utf-8")
+
+
+def creds_view() -> dict:
+    out = {}
+    for p, (idk, sk, pk) in CRED_KEYS.items():
+        cid = _cred(idk)
+        out[p] = {"client_id": cid, "has_secret": bool(_cred(sk)), "privacy": _privacy(p),
+                  "redirect": f"{BASE}/api/auth/{p}/callback"}
+    return out
+
+
 def _tokens() -> dict:
     try:
         return json.loads(TOKENS.read_text("utf-8"))
@@ -49,9 +87,9 @@ def _save_tokens(t: dict) -> None:
 
 def configured(platform: str) -> bool:
     if platform == "youtube":
-        return bool(config._get("GOOGLE_CLIENT_ID") and config._get("GOOGLE_CLIENT_SECRET"))
+        return bool(_cred("GOOGLE_CLIENT_ID") and _cred("GOOGLE_CLIENT_SECRET"))
     if platform == "tiktok":
-        return bool(config._get("TIKTOK_CLIENT_KEY") and config._get("TIKTOK_CLIENT_SECRET"))
+        return bool(_cred("TIKTOK_CLIENT_KEY") and _cred("TIKTOK_CLIENT_SECRET"))
     return platform == "simulado"
 
 
@@ -67,21 +105,21 @@ def status() -> dict:
 
 def _privacy(platform: str) -> str:
     if platform == "youtube":
-        return config._get("YOUTUBE_PRIVACY", "private")
+        return _cred("YOUTUBE_PRIVACY", "private")
     if platform == "tiktok":
-        return config._get("TIKTOK_PRIVACY", "SELF_ONLY")
+        return _cred("TIKTOK_PRIVACY", "SELF_ONLY")
     return "-"
 
 
 def auth_url(platform: str, state: str) -> str:
     redirect = f"{BASE}/api/auth/{platform}/callback"
     if platform == "youtube":
-        q = {"client_id": config._get("GOOGLE_CLIENT_ID"), "redirect_uri": redirect, "response_type": "code",
+        q = {"client_id": _cred("GOOGLE_CLIENT_ID"), "redirect_uri": redirect, "response_type": "code",
              "scope": "https://www.googleapis.com/auth/youtube.upload", "access_type": "offline",
              "prompt": "consent", "state": state}
         return "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(q)
     if platform == "tiktok":
-        q = {"client_key": config._get("TIKTOK_CLIENT_KEY"), "scope": "user.info.basic,video.publish,video.upload",
+        q = {"client_key": _cred("TIKTOK_CLIENT_KEY"), "scope": "user.info.basic,video.publish,video.upload",
              "response_type": "code", "redirect_uri": redirect, "state": state}
         return "https://www.tiktok.com/v2/auth/authorize/?" + urlencode(q)
     raise ValueError("Plataforma no admitida")
@@ -91,12 +129,12 @@ def finish_auth(platform: str, code: str) -> None:
     redirect = f"{BASE}/api/auth/{platform}/callback"
     if platform == "youtube":
         r = httpx.post("https://oauth2.googleapis.com/token", data={
-            "code": code, "client_id": config._get("GOOGLE_CLIENT_ID"),
-            "client_secret": config._get("GOOGLE_CLIENT_SECRET"), "redirect_uri": redirect,
+            "code": code, "client_id": _cred("GOOGLE_CLIENT_ID"),
+            "client_secret": _cred("GOOGLE_CLIENT_SECRET"), "redirect_uri": redirect,
             "grant_type": "authorization_code"}, timeout=30)
     else:
         r = httpx.post("https://open.tiktokapis.com/v2/oauth/token/", data={
-            "client_key": config._get("TIKTOK_CLIENT_KEY"), "client_secret": config._get("TIKTOK_CLIENT_SECRET"),
+            "client_key": _cred("TIKTOK_CLIENT_KEY"), "client_secret": _cred("TIKTOK_CLIENT_SECRET"),
             "code": code, "grant_type": "authorization_code", "redirect_uri": redirect}, timeout=30)
     d = r.json()
     if r.status_code != 200 or "access_token" not in d:
@@ -123,11 +161,11 @@ def _access(platform: str) -> str:
         raise RuntimeError(f"La sesión de {PLATFORMS[platform]} ha caducado: vuelve a conectarlo en Ajustes.")
     if platform == "youtube":
         r = httpx.post("https://oauth2.googleapis.com/token", data={
-            "client_id": config._get("GOOGLE_CLIENT_ID"), "client_secret": config._get("GOOGLE_CLIENT_SECRET"),
+            "client_id": _cred("GOOGLE_CLIENT_ID"), "client_secret": _cred("GOOGLE_CLIENT_SECRET"),
             "refresh_token": t["refresh_token"], "grant_type": "refresh_token"}, timeout=30)
     else:
         r = httpx.post("https://open.tiktokapis.com/v2/oauth/token/", data={
-            "client_key": config._get("TIKTOK_CLIENT_KEY"), "client_secret": config._get("TIKTOK_CLIENT_SECRET"),
+            "client_key": _cred("TIKTOK_CLIENT_KEY"), "client_secret": _cred("TIKTOK_CLIENT_SECRET"),
             "grant_type": "refresh_token", "refresh_token": t["refresh_token"]}, timeout=30)
     d = r.json()
     if "access_token" not in d:

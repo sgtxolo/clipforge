@@ -111,3 +111,110 @@ def review(cands: list[dict], settings: dict) -> list[dict]:
         out.append(c)
     out.sort(key=lambda c: c["score"], reverse=True)
     return out
+
+
+# ------------------------------------------------------------------ revisión visual con Claude
+AI_FILE = config.DATA_DIR / "ai.json"
+
+
+def _ai_cfg() -> dict:
+    try:
+        return json.loads(AI_FILE.read_text("utf-8"))
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def save_ai(key: str | None, model: str | None) -> None:
+    c = _ai_cfg()
+    if key:
+        c["key"] = key.strip()
+    if model:
+        c["model"] = model.strip()
+    AI_FILE.write_text(json.dumps(c), "utf-8")
+
+
+def ai_view() -> dict:
+    c = _ai_cfg()
+    return {"has_key": bool(c.get("key") or config.ANTHROPIC_API_KEY),
+            "model": c.get("model") or "claude-sonnet-5-5"}
+
+
+def vision_available() -> bool:
+    return ai_view()["has_key"]
+
+
+VPROMPT = """Eres un editor experto de clips de Fortnite para TikTok/Shorts. Te paso candidatos a clip: para cada uno,
+fotogramas en orden temporal (con su segundo relativo) y la transcripción. Decide si es una jugada REALMENTE buena
+(eliminación, duelo, clutch, victoria, momento muy divertido o reacción fuerte) o relleno (lobby, loot, menús,
+caminar, nada pasa). Responde SOLO JSON:
+{"clips":[{"id":N,"keep":true/false,"score":0-100,"motivo":"una frase en español","tipo":"kill|victoria|gracioso|accion|relleno",
+"trim_start":segundos a recortar del inicio (>=0),"trim_end":segundos a recortar del final (>=0),
+"title":"título corto gancho sin comillas"}]}
+Sé exigente: score alto solo si hay algo que un espectador querría ver. No inventes lo que no se ve."""
+
+
+def review_visual(cands: list[dict], src: str, settings: dict, region=None, on_progress=None) -> list[dict]:
+    """Claude mira fotogramas + transcripción de cada candidato: descarta relleno, reajusta cortes y títulos."""
+    import base64
+    import subprocess
+    import tempfile
+
+    from .media import which
+    cfg = _ai_cfg()
+    key = cfg.get("key") or config.ANTHROPIC_API_KEY
+    if not cands or not key:
+        return cands
+    import anthropic
+    client = anthropic.Anthropic(api_key=key)
+    model = cfg.get("model") or "claude-sonnet-5-5"
+    out = []
+    for i, c in enumerate(cands):
+        if on_progress:
+            on_progress(i / len(cands))
+        dur = c["end"] - c["start"]
+        n = 8
+        content = []
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                for k in range(n):
+                    t = c["start"] + dur * (k + 0.5) / n
+                    fp = f"{td}/f{k}.jpg"
+                    vf = "scale=512:-2"
+                    if region:
+                        rx, ry, rw, rh = region
+                        vf = f"crop=iw*{rw:.4f}:ih*{rh:.4f}:iw*{rx:.4f}:ih*{ry:.4f},scale=512:-2"
+                    subprocess.run([which("ffmpeg"), "-v", "error", "-y", "-ss", f"{t:.2f}", "-i", src,
+                                    "-frames:v", "1", "-vf", vf, "-q:v", "5", fp], check=False, timeout=60)
+                    try:
+                        data = base64.b64encode(open(fp, "rb").read()).decode()
+                    except OSError:
+                        continue
+                    content.append({"type": "text", "text": f"Fotograma a {t - c['start']:.1f}s:"})
+                    content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": data}})
+            content.append({"type": "text", "text": f"Candidato id=0, dura {dur:.0f}s. Título actual: {c['title']}. "
+                            f"Transcripción: {c['text'][:800] or '(sin voz)'}"})
+            resp = client.messages.create(model=model, max_tokens=800, system=VPROMPT,
+                                          messages=[{"role": "user", "content": content}])
+            data = _extract_json("".join(b.text for b in resp.content if getattr(b, "type", "") == "text"))
+            x = (data.get("clips") or [{}])[0]
+        except Exception as e:  # noqa: BLE001
+            print(f"[llm] revisión visual fallida en clip {i}: {e}", file=sys.stderr)
+            out.append(c)
+            continue
+        if x.get("keep") is False or x.get("tipo") == "relleno":
+            continue
+        ts = max(0.0, min(float(x.get("trim_start") or 0), dur * 0.3))
+        te = max(0.0, min(float(x.get("trim_end") or 0), dur * 0.3))
+        if dur - ts - te >= 8:
+            c["start"] += ts
+            c["end"] -= te
+        if isinstance(x.get("score"), (int, float)):
+            c["score"] = int(round(0.4 * c["score"] + 0.6 * float(x["score"])))
+        if x.get("title"):
+            c["title"] = str(x["title"])[:90]
+        if x.get("motivo"):
+            c.setdefault("explanations", {})["claude"] = x["motivo"]
+        c["ai"] = True
+        out.append(c)
+    out.sort(key=lambda c: c["score"], reverse=True)
+    return out

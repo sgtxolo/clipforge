@@ -111,6 +111,11 @@ def process_project(pid: str) -> None:
             cands = highlights.propose(an, tr["words"], s, learning, forced)
             if events:
                 cands = fortnite.refine(cands, events, info["duration"])
+            if s.get("ai_review") and llm.vision_available():
+                _set(pid, progress=0.7, message="Claude está revisando cada jugada (fotogramas + voz)…")
+                cands = llm.review_visual(cands, src, s, an.get("region"),
+                                          on_progress=lambda f: _set(pid, progress=0.7 + 0.05 * f,
+                                                                     message=f"Claude revisa jugadas… {int(f * 100)} %"))
         else:
             cands = select_clips.propose(tr["words"], s, learning)
             if llm.available():

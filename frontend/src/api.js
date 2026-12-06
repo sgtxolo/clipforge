@@ -109,6 +109,10 @@ export const api = {
     });
   },
   connections: () => (demoMode ? blocked() : req('/api/publish/connections')),
+  credentials: () => (demoMode ? blocked() : req('/api/publish/credentials')),
+  saveCredentials: (body) => req('/api/publish/credentials', { method: 'PUT', body }),
+  ai: () => (demoMode ? blocked() : req('/api/ai')),
+  saveAi: (body) => req('/api/ai', { method: 'PUT', body }),
   disconnect: (p) => req(`/api/auth/${p}/disconnect`, { method: 'POST' }),
   schedule: () => (demoMode ? later(() => []) : req('/api/schedule')),
   addSchedule: (body) => (demoMode ? blocked() : req('/api/schedule', { method: 'POST', body })),
