@@ -25,7 +25,9 @@ W = 640              # ancho al que se reduce el fotograma para leerlo (más anc
 # (tipo, patrón ya sin tildes, en mayúsculas). Se busca como subcadena del texto leído.
 PATTERNS = [
     ("victoria", r"VICTORIA|VICTORY ROYALE|#1\b|MAGISTRAL"),
-    ("muerte", r"HAS SIDO ELIMINAD|ELIMINADO POR|ELIMINADA POR|FUISTE ELIMINAD|YOU WERE ELIMINATED|ELIMINATED BY|HAS CAIDO"),
+    ("muerte", r"HAS SIDO ELIMINAD|ELIMINADO POR|ELIMINADA POR|FUISTE ELIMINAD|YOU WERE ELIMINATED|ELIMINATED BY|HAS CAIDO|"
+               r"TE ?HA ?ELIMINADO|HAS ?QUEDADO ?EN ?EL ?PUESTO|YOU PLACED|ELIMINATED YOU"),
+    ("asistencia", r"\+ ?\d+ ?PE ?ASISTENCIA|ASISTENCIA|ELIMINATION ASSIST|\bASSIST\b"),
     ("kill", r"ELIMINASTE|HAS ELIMINADO|YOU ELIMINATED|ELIMINATED\b|ELIMINACION|ELIMINACIONES \+|"
              r"DERRIBASTE|HAS DERRIBADO|KNOCKED|ELIMINADO A\b"),
     ("lobby", r"ESPERANDO A JUGADORES|WAITING FOR PLAYERS|PREPARANDO|COMIENZA EN|STARTING IN"),
@@ -107,7 +109,7 @@ def scan(src: str, t0: float, t1: float, region=None, on_progress=None,
 
 def cluster_times(events: list[dict], gap: float = 14.0) -> list[float]:
     """Centros de las rachas de eventos importantes (kills, victoria, muerte) para forzar clips en ellos."""
-    ts = sorted(e["t"] for e in events if e["kind"] in ("kill", "victoria", "muerte"))
+    ts = sorted(e["t"] for e in events if e["kind"] in ("kill", "victoria", "muerte", "asistencia"))
     out, cur = [], []
     for t in ts:
         if cur and t - cur[-1] > gap:
@@ -123,6 +125,10 @@ def refine(cands: list[dict], events: list[dict], duration: float) -> list[dict]
     out = []
     for c in sorted(cands, key=lambda c: c["score"], reverse=True):
         ev = [e for e in events if c["start"] - 2 <= e["t"] <= c["end"] + 2]
+        # tu muerte justo después de la jugada: el clip debe llegar hasta ella
+        after = [e for e in events if e["kind"] == "muerte" and c["end"] + 2 < e["t"] <= c["end"] + 12]
+        ev += after[:1]
+        assists = [e for e in ev if e["kind"] == "asistencia"]
         kills = [e for e in ev if e["kind"] == "kill"]
         # varias lecturas seguidas del mismo aviso = una sola eliminación
         uniq = []
@@ -133,7 +139,7 @@ def refine(cands: list[dict], events: list[dict], duration: float) -> list[dict]
         dead = [e for e in ev if e["kind"] == "muerte"]
         lobby = [e for e in ev if e["kind"] == "lobby"]
         ex = c.setdefault("explanations", {})
-        if lobby and not (uniq or win or dead):
+        if lobby and not (uniq or win or dead or assists):
             continue  # pantalla de espera: no es una jugada
         bonus, title, tags, anchor = 0, None, ["#fortnite", "#fortniteclips"], None
         if uniq:
@@ -153,23 +159,46 @@ def refine(cands: list[dict], events: list[dict], duration: float) -> list[dict]
             ex["tipo"] = (ex.get("tipo", "") if uniq else "Fortnite:") + " Victoria leída en pantalla."
             tags += ["#victoryroyale", "#win"]
             anchor = anchor or win[0]["t"]
-        if dead and not (uniq or win):
+        if assists and not (uniq or win):
+            bonus += 12
+            title = "🤝 Asistencia en la eliminación"
+            ex["tipo"] = "Fortnite: asistencia («+PE ASISTENCIA») leída en pantalla. Confirmado por OCR."
+            tags += ["#teamplay"]
+            anchor = assists[0]["t"]
+        if dead:
             bonus += 8
-            title = "😵 Te eliminan"
-            ex["tipo"] = "Fortnite: aviso de que te eliminan leído en pantalla (momento de fail/susto)."
-            tags += ["#fail"]
-            anchor = dead[0]["t"]
+            if not (uniq or win or assists):
+                title = "😵 Te eliminan"
+                ex["tipo"] = "Fortnite: aviso de que te eliminan leído en pantalla (momento de fail/susto)."
+                anchor = dead[0]["t"]
+            else:
+                title = (title or "") + " y caes"
+                ex["tipo"] = ex.get("tipo", "") + " Tu eliminación aparece al final del clip."
+            tags += ["#fail", "#gamingfail"]
         if bonus:
             c["score"] = int(min(99, c["score"] + bonus))
             if uniq:
                 c["score"] = max(c["score"], 85)  # lo confirmado en pantalla va siempre arriba
             if win:
                 c["score"] = max(c["score"], 90)
+            if assists or dead:
+                c["score"] = max(c["score"], 80)
             c["title"] = title or c["title"]
             c["hashtags"] = list(dict.fromkeys(tags + c.get("hashtags", [])))[:10]
-            dur = c["end"] - c["start"]
-            ns = max(0.0, min(anchor - 0.6 * dur, duration - dur))  # el evento a ~60 % del clip
-            c["start"], c["end"] = ns, min(duration, ns + dur)
+            # Ventana según el tipo: el clip empieza cerca de la acción y acaba cuando termina
+            if win:
+                a = win[0]["t"]; s0, e0 = a - 6, a + 18          # el cartel de victoria dura ~30 s: se enseñan 18
+            elif uniq:
+                a = uniq[-1]["t"]; s0, e0 = uniq[0]["t"] - 9, a + (8 if len(uniq) > 1 else 6)
+            elif assists:
+                a = assists[0]["t"]; s0, e0 = a - 9, a + 6
+            else:
+                a = dead[0]["t"]; s0, e0 = a - 14, a + 4
+            if dead and (uniq or assists) and not win:
+                e0 = max(e0, dead[0]["t"] + 4)                    # que se vea cómo te matan
+            c["start"], c["end"] = max(0.0, s0), min(duration, e0)
+            out.append(c)
+            continue
         else:
             ex["tipo"] = (ex.get("tipo", "") + " No se ha leído ningún aviso de Fortnite aquí: puntuado solo por audio e imagen.").strip()
             if c["score"] < 80:
@@ -178,4 +207,14 @@ def refine(cands: list[dict], events: list[dict], duration: float) -> list[dict]
         c["end"] = min(duration, c["end"] + 3.0)  # un par de segundos más para ver cómo acaba la jugada
         out.append(c)
     out.sort(key=lambda c: c["score"], reverse=True)
-    return out
+    keep: list[dict] = []
+    for c in out:  # sin clips repetidos: si se solapa más de la mitad con uno mejor, se descarta
+        dup = False
+        for k in keep:
+            ov = min(c["end"], k["end"]) - max(c["start"], k["start"])
+            if ov > 0.5 * min(c["end"] - c["start"], k["end"] - k["start"]):
+                dup = True
+                break
+        if not dup:
+            keep.append(c)
+    return keep

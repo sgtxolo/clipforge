@@ -113,6 +113,34 @@ function AiKey() {
   );
 }
 
+function Watch() {
+  const { conn, notify, toast } = useApp();
+  const [w, setW] = useState(null);
+  const load = () => api.watch().then(setW).catch(() => setW(null));
+  useEffect(() => { if (conn.state === 'online') load(); }, [conn.state]); // eslint-disable-line
+  if (conn.state !== 'online' || !w) return null;
+  const set = async (body) => {
+    try { setW(await api.saveWatch({ on: w.on, recipe: w.recipe, ...body })); toast('Guardado', 'ok'); } catch (e) { notify(e); }
+  };
+  return (
+    <section className="card">
+      <h2 className="panel-title">Carpeta vigilada</h2>
+      <p className="muted small">Si la activas, cada vídeo que copies a esta carpeta se analiza solo con la receta elegida (sin pulsar nada). Solo mira esta carpeta. Los resultados aparecen en Resultados.</p>
+      <p className="small"><code>{w.folder}</code></p>
+      <label className="check" style={{ display: 'flex', gap: 8, margin: '8px 0' }}>
+        <input type="checkbox" checked={w.on} onChange={(e) => set({ on: e.target.checked })} />
+        <span>Analizar automáticamente lo que llegue a la carpeta</span>
+      </label>
+      <select className="input" value={w.recipe} onChange={(e) => set({ recipe: e.target.value })}>
+        <option value="juegos">Transmisiones de juegos (Fortnite)</option>
+        <option value="largo">Cortar vídeo largo</option>
+        <option value="hablado">Vídeos hablados</option>
+        <option value="subtitulos">Solo subtítulos</option>
+      </select>
+    </section>
+  );
+}
+
 export default function Settings() {
   const { conn, recheck, toast } = useApp();
   const stored = getStoredApi();
@@ -170,6 +198,7 @@ export default function Settings() {
 
       <Accounts />
       <AiKey />
+      <Watch />
 
       <section className="card">
         <h2 className="panel-title">

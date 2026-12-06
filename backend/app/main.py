@@ -15,6 +15,8 @@ from . import config, db, llm, pipeline, publisher, recipes, select_clips, subti
 
 db.init()
 publisher.start()
+from . import watcher  # noqa: E402
+watcher.start()
 app = FastAPI(title="ClipForge")
 
 app.add_middleware(
@@ -103,6 +105,21 @@ class AiBody(BaseModel):
     api_key: str | None = None
     model: str | None = None
     pexels_key: str | None = None
+
+
+class WatchBody(BaseModel):
+    on: bool
+    recipe: str | None = None
+
+
+@app.get("/api/watch")
+def get_watch():
+    return watcher.get()
+
+
+@app.put("/api/watch")
+def put_watch(b: WatchBody):
+    return watcher.put(b.on, b.recipe)
 
 
 @app.get("/api/voices")
