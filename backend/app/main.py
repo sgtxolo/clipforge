@@ -102,6 +102,13 @@ async def create_project(
 class AiBody(BaseModel):
     api_key: str | None = None
     model: str | None = None
+    pexels_key: str | None = None
+
+
+@app.get("/api/voices")
+def get_voices():
+    from . import extras
+    return [{"name": n, "culture": c} for n, c in extras.voices()]
 
 
 @app.get("/api/ai")
@@ -111,7 +118,7 @@ def get_ai():
 
 @app.put("/api/ai")
 def put_ai(b: AiBody):
-    llm.save_ai(b.api_key, b.model)
+    llm.save_ai(b.api_key, b.model, b.pexels_key)
     return llm.ai_view()
 
 

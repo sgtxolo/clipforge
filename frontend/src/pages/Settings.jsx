@@ -97,15 +97,18 @@ function AiKey() {
   const load = () => api.ai().then(setV).catch(() => setV(null));
   useEffect(() => { if (conn.state === 'online') load(); }, [conn.state]); // eslint-disable-line
   if (conn.state !== 'online' || !v) return null;
+  const [px, setPx] = useState('');
   const save = async () => {
-    try { await api.saveAi({ api_key: key.trim() || undefined }); setKey(''); toast('Clave guardada', 'ok'); load(); } catch (e) { notify(e); }
+    try { await api.saveAi({ api_key: key.trim() || undefined, pexels_key: px.trim() || undefined }); setKey(''); setPx(''); toast('Clave guardada', 'ok'); load(); } catch (e) { notify(e); }
   };
   return (
     <section className="card">
       <h2 className="panel-title">Claude (revisión de jugadas)</h2>
       <p className="muted small">{v.has_key ? 'Clave guardada.' : 'Sin clave.'} Modelo: {v.model}. La clave se guarda solo en este equipo y se usa únicamente al marcar «Revisar con Claude» en Crear. Se envían a Anthropic fotogramas pequeños y la transcripción de los candidatos, no el vídeo entero.</p>
       <input className="input" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Clave de la API de Anthropic (sk-ant-…)" autoComplete="off" />
-      <button className="btn btn-primary btn-sm" onClick={save} disabled={!key.trim()}><Save size={14} /> Guardar clave</button>
+      <label className="field-label">Clave de Pexels para el B-roll (gratuita en pexels.com/api){v.has_pexels ? ' · guardada' : ''}</label>
+      <input className="input" type="password" value={px} onChange={(e) => setPx(e.target.value)} placeholder="Clave de Pexels" autoComplete="off" />
+      <button className="btn btn-primary btn-sm" onClick={save} disabled={!key.trim() && !px.trim()}><Save size={14} /> Guardar</button>
     </section>
   );
 }

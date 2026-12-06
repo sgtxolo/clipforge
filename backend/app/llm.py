@@ -124,8 +124,10 @@ def _ai_cfg() -> dict:
         return {}
 
 
-def save_ai(key: str | None, model: str | None) -> None:
+def save_ai(key: str | None, model: str | None, pexels: str | None = None) -> None:
     c = _ai_cfg()
+    if pexels:
+        c["pexels_key"] = pexels.strip()
     if key:
         c["key"] = key.strip()
     if model:
@@ -135,7 +137,7 @@ def save_ai(key: str | None, model: str | None) -> None:
 
 def ai_view() -> dict:
     c = _ai_cfg()
-    return {"has_key": bool(c.get("key") or config.ANTHROPIC_API_KEY),
+    return {"has_key": bool(c.get("key") or config.ANTHROPIC_API_KEY), "has_pexels": bool(c.get("pexels_key")),
             "model": c.get("model") or "claude-sonnet-5-5"}
 
 

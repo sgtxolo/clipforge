@@ -32,6 +32,11 @@ BASE = {
     "auto_zoom": False,
     "sfx": False,
     "color_fix": False,
+    "emojis": False,
+    "motion": False,
+    "translate": {"on": False, "lang": "en"},
+    "dub": {"on": False, "lang": "en"},
+    "broll": False,
     "logo": {"on": False, "file": None, "pos": "tr", "size": 0.14},
     "aspect": "9:16", "layout": "auto",
     "max_clips": 12,
@@ -49,7 +54,8 @@ PRESETS = {
     "juegos": {"name": "Transmisiones de juegos con clips", "video_type": "fortnite", "duration": "auto",
                "config": {"subtitles": {"style": "impacto"}, "hook": {"on": True, "style": "atardecer"},
                           "voice_clean": {"on": True, "mode": "fillers"}, "auto_zoom": True, "sfx": True,
-                          "color_fix": True, "denoise": False, "layout": "fit", "max_clips": 12}},
+                          "color_fix": True, "denoise": False, "layout": "fit", "max_clips": 12,
+                          "emojis": True, "motion": True}},
     "largo": {"name": "Cortar vídeo largo", "video_type": "podcast", "duration": "auto",
               "config": {"voice_clean": {"on": True, "mode": "both"}, "auto_zoom": True, "layout": "auto"}},
     "hablado": {"name": "Edición automática de vídeos hablados", "video_type": "vlog", "duration": "auto",
@@ -159,6 +165,30 @@ def build_edit(clip: dict, recipe_cfg: dict, project: dict, info: dict | None = 
                     last = w["s"]
         if r["sfx"]:
             edit["sfx"] += [{"t": z["t"], "kind": "boom" if gameplay else "whoosh"} for z in edit["zoom"]]
+
+    wout = editor_words_out(words, pcs) if words else []
+    if r.get("emojis"):
+        from . import extras
+        edit["emojis"] = extras.auto_emojis(clip, wout, total)
+    if r.get("motion"):
+        edit["motion"] = {"bar": True, "pop": True}
+    tr_on, dub_on = r["translate"]["on"], r["dub"]["on"]
+    if (tr_on or dub_on) and wout:
+        from . import extras
+        try:
+            if tr_on:
+                edit["words"] = extras.translate_words(wout, r["translate"]["lang"])
+            if dub_on:
+                edit["dub"] = extras.make_dub(wout, r["dub"]["lang"], clip.get("id") or "clip")
+        except Exception as ex:  # noqa: BLE001
+            import sys
+            print(f"[recipes] traducción/doblaje omitidos: {ex}", file=sys.stderr)
+    if r.get("broll") and total > 8:
+        from . import extras
+        q = " ".join((clip.get("keywords") or [])[:2]) if isinstance(clip.get("keywords"), list) else ""
+        fn = extras.broll_clip(q or ("gaming" if gameplay else "city"))
+        if fn:
+            edit["broll"] = [{"t": round(total * 0.25, 2), "d": 2.5, "file": fn}]
 
     if r["color_fix"]:
         edit["color"] = {"brightness": 0.02, "contrast": 1.08, "saturation": 1.15}

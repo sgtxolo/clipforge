@@ -6,14 +6,8 @@ import StylePicker from './StylePicker.jsx';
 
 const HOOKS = [['atardecer', 'Atardecer'], ['clasico', 'Clásico'], ['enunciado', 'Enunciado'], ['editorial', 'Editorial']];
 const VOICE = [['fillers', 'Solo muletillas'], ['pauses', 'Solo pausas largas'], ['both', 'Muletillas y pausas']];
-const SOON = [
-  ['Auto B-roll', 'Necesita generar imágenes con IA de pago'],
-  ['Gráficos en movimiento', 'Necesita un motor de animación con IA'],
-  ['Emojis de IA', 'Las fuentes de subtítulos no pintan emojis de color'],
-  ['Corrección del contacto visual', 'Necesita un modelo de vídeo con IA'],
-  ['Doblaje de voz', 'Necesita voz sintética de pago (fase 4)'],
-  ['Traducción de subtítulos', 'Se hará con traductor local (fase 4)'],
-];
+const SOON = [['Corrección del contacto visual', 'Necesita un modelo de vídeo con IA que no se puede ejecutar aquí']];
+const LANGS = [['en', 'Inglés'], ['es', 'Español'], ['fr', 'Francés'], ['pt', 'Portugués'], ['de', 'Alemán'], ['it', 'Italiano']];
 
 function Switch({ on, onChange, disabled }) {
   return (
@@ -82,6 +76,22 @@ export default function RecipePanel({ recipes, recipeId, onPick, cfg, setCfg }) 
           <p className="rp-group">Que quede bien</p>
           <Row title="Zoom automático" hint="En el momento clave (o en palabras fuertes)" on={cfg.auto_zoom} onChange={(v) => set('auto_zoom', v)} />
           <Row title="Corrección automática de color" on={cfg.color_fix} onChange={(v) => set('color_fix', v)} />
+          <Row title="Emojis" hint="Emoji de color en el momento clave y en palabras como «jaja» o «increíble»" on={!!cfg.emojis} onChange={(v) => set('emojis', v)} />
+          <Row title="Gráficos en movimiento" hint="Titular con rebote y barra de progreso animada" on={!!cfg.motion} onChange={(v) => set('motion', v)} />
+
+          <p className="rp-group">Idiomas (necesitan la clave de Claude en Ajustes)</p>
+          <Row title="Traducción de subtítulos" hint="Subtítulos en otro idioma" on={!!cfg.translate?.on} onChange={(v) => set('translate.on', v)}>
+            <div className="chips chips-sm">
+              {LANGS.map(([k, l]) => <button key={k} type="button" className={`chip ${cfg.translate?.lang === k ? 'on' : ''}`} onClick={() => set('translate.lang', k)}>{l}</button>)}
+            </div>
+          </Row>
+          <Row title="Doblaje de voz" hint="Voz sintética de Windows en otro idioma; la voz original queda de fondo" on={!!cfg.dub?.on} onChange={(v) => set('dub.on', v)}>
+            <div className="chips chips-sm">
+              {LANGS.map(([k, l]) => <button key={k} type="button" className={`chip ${cfg.dub?.lang === k ? 'on' : ''}`} onClick={() => set('dub.lang', k)}>{l}</button>)}
+            </div>
+            <p className="hint">Solo funciona con los idiomas que tengan voz instalada en Windows (por defecto español e inglés). Suena a voz robótica.</p>
+          </Row>
+          <Row title="Auto B-roll" hint="Un plano de stock de Pexels unos segundos (clave gratuita en Ajustes)" on={!!cfg.broll} onChange={(v) => set('broll', v)} />
 
           <p className="rp-group">Kit de marca</p>
           <Row title="Logo en una esquina" hint="Marca de agua en todos los clips" on={cfg.logo.on} onChange={(v) => set('logo.on', v)}>
