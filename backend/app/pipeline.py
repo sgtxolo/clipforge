@@ -8,7 +8,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import config, db, highlights, llm, select_clips, transcribe
+from . import config, db, fortnite, highlights, llm, select_clips, transcribe
 from .media import download, extract_audio, probe
 from .render import render
 
@@ -86,7 +86,7 @@ def process_project(pid: str) -> None:
         tr["device"] = transcribe.device()
         tr["seconds"] = round(time.time() - t0, 1)
         _set(pid, transcript=tr)
-        gameplay = s.get("video_type") == "gameplay"
+        gameplay = s.get("video_type") in ("gameplay", "fortnite")
         if len(tr["words"]) < 20 and not gameplay:
             raise RuntimeError("Apenas se ha detectado voz en el vídeo.")
 
@@ -101,6 +101,11 @@ def process_project(pid: str) -> None:
                                                                message=f"Analizando acción… {int(f * 100)} %"))
             s["game_region"] = an.get("region")
             cands = highlights.propose(an, tr["words"], s, learning)
+            if s.get("video_type") == "fortnite" and fortnite.available() and cands:
+                _set(pid, message="Leyendo avisos de Fortnite (eliminaciones, victoria)…")
+                cands = fortnite.refine(cands, src, an.get("region"), info["duration"],
+                                        on_progress=lambda f: _set(pid, progress=0.65 + 0.05 * f,
+                                                                   message=f"Leyendo avisos de Fortnite… {int(f * 100)} %"))
         else:
             cands = select_clips.propose(tr["words"], s, learning)
             if llm.available():

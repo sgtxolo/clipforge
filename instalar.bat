@@ -32,6 +32,7 @@ echo [2/4] Instalando dependencias de Python ^(puede tardar varios minutos^)...
 "backend\.venv\Scripts\python.exe" -m pip install --upgrade pip
 if errorlevel 1 goto :fallo
 "backend\.venv\Scripts\python.exe" -m pip install -r "backend\requirements.txt"
+"backend\.venv\Scripts\python.exe" -m pip install --no-deps rapidocr-onnxruntime==1.4.4
 if errorlevel 1 goto :fallo
 
 rem --- 3. Configuracion ---

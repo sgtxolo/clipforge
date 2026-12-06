@@ -1,4 +1,4 @@
-﻿fastapi==0.115.6
+fastapi==0.115.6
 uvicorn[standard]==0.34.0
 python-multipart==0.0.20
 python-dotenv==1.0.1
@@ -14,3 +14,10 @@ nvidia-cublas-cu12
 nvidia-cudnn-cu12==8.9.7.29
 requests
 onnxruntime==1.19.2  # versiones nuevas fallan sin AVX2
+# OCR de Fortnite (rapidocr se instala aparte con --no-deps desde instalar.bat para no duplicar OpenCV)
+pyclipper
+shapely
+pyyaml
+six
+tqdm
+pillow

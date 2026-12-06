@@ -11,7 +11,7 @@ import StylePicker from '../components/StylePicker.jsx';
 import { LANGUAGES, fmtDate, fmtTime, isProcessing, parseTime, STATUS_LABEL } from '../util.js';
 
 const DURATIONS = [['auto', 'Auto'], ['corto', '<30s'], ['medio', '30–60s'], ['largo', '60–90s'], ['extra', '90s+']];
-const TYPES = [['podcast', 'Podcast', Mic], ['vlog', 'Vlog', Video], ['tutorial', 'Tutorial', GraduationCap], ['producto', 'Producto', ShoppingBag], ['gameplay', 'Gameplay · mejores momentos', Gamepad2]];
+const TYPES = [['podcast', 'Podcast', Mic], ['vlog', 'Vlog', Video], ['tutorial', 'Tutorial', GraduationCap], ['producto', 'Producto', ShoppingBag], ['fortnite', 'Fortnite · kills y jugadas', Gamepad2], ['gameplay', 'Otro gameplay', Gamepad2]];
 const LAYOUTS = [['auto', 'Automático', Sparkles], ['follow', 'Una persona', User], ['split', 'Dos personas', Users], ['screencam', 'Pantalla + cámara', MonitorPlay]];
 
 const fmtSize = (b) => (b > 1e9 ? `${(b / 1e9).toFixed(2)} GB` : `${(b / 1e6).toFixed(1)} MB`);
