@@ -14,7 +14,8 @@ export function getApiBase() {
   const stored = localStorage.getItem(STORAGE_KEY);
   if (stored !== null) return clean(stored);
   // En localhost o abierto desde el propio servidor por IP de la red (móvil): mismo origen
-  const own = isLocalHost() || (location.protocol === 'http:' && location.port === '8000');
+  // …o desde el móvil a través de Tailscale (https://equipo.red.ts.net)
+  const own = isLocalHost() || (location.protocol === 'http:' && location.port === '8000') || location.hostname.endsWith('.ts.net');
   return own ? '' : DEFAULT_SERVER;
 }
 export const getStoredApi = () => localStorage.getItem(STORAGE_KEY);
