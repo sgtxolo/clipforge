@@ -19,7 +19,7 @@ import numpy as np
 from . import media
 
 _ocr = None
-SAMPLE_EVERY = 2.0   # segundos entre fotogramas leídos
+SAMPLE_EVERY = 1.0   # segundos entre fotogramas leídos
 W = 640              # ancho al que se reduce el fotograma para leerlo (más ancho = más lento)
 
 # (tipo, patrón ya sin tildes, en mayúsculas). Se busca como subcadena del texto leído.
@@ -58,6 +58,8 @@ def classify(text: str) -> tuple[str, str] | None:
     """(tipo, fragmento) del primer patrón que encaja, por orden de importancia."""
     n = _norm(text)
     for kind, pat in PATTERNS:
+        if kind == "victoria" and ("CORONA" in n.replace(" ", "") or "COLECCION" in n):
+            continue  # «Corona de la victoria» es un objeto del juego, no una victoria
         m = re.search(pat, n)
         if m:
             return kind, text.strip()[:60]
