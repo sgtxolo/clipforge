@@ -223,8 +223,11 @@ textarea.input { resize: vertical; min-height: 80px; }
 @media (max-width: 900px) {
   .create-grid, .insights-grid { grid-template-columns: 1fr; }
   .modal-body { grid-template-columns: 1fr; }
-  .player-col { position: static; max-width: 300px; margin: 0 auto; width: 100%; }
+  .player-col { position: static; max-width: min(380px, 100%); margin: 0 auto; width: 100%; }
+  .player { max-height: 72vh; margin: 0 auto; }
 }
+.modal-body { overflow-x: hidden; }
+.modal-body > *, .info-col { min-width: 0; }
 @media (max-width: 760px) {
   .hide-mobile { display: none !important; } .show-mobile { display: inline-grid; }
   .shell { display: block; }

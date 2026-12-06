@@ -161,6 +161,10 @@ def refine(cands: list[dict], events: list[dict], duration: float) -> list[dict]
             anchor = dead[0]["t"]
         if bonus:
             c["score"] = int(min(99, c["score"] + bonus))
+            if uniq:
+                c["score"] = max(c["score"], 85)  # lo confirmado en pantalla va siempre arriba
+            if win:
+                c["score"] = max(c["score"], 90)
             c["title"] = title or c["title"]
             c["hashtags"] = list(dict.fromkeys(tags + c.get("hashtags", [])))[:10]
             dur = c["end"] - c["start"]
@@ -168,7 +172,10 @@ def refine(cands: list[dict], events: list[dict], duration: float) -> list[dict]
             c["start"], c["end"] = ns, min(duration, ns + dur)
         else:
             ex["tipo"] = (ex.get("tipo", "") + " No se ha leído ningún aviso de Fortnite aquí: puntuado solo por audio e imagen.").strip()
-            c["score"] = max(0, c["score"] - 6)
+            if c["score"] < 70:
+                continue  # sin aviso en pantalla y sin mucha fuerza: relleno
+            c["score"] = min(72, c["score"] - 6)
+        c["end"] = min(duration, c["end"] + 3.0)  # un par de segundos más para ver cómo acaba la jugada
         out.append(c)
     out.sort(key=lambda c: c["score"], reverse=True)
     return out
