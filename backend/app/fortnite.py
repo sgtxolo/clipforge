@@ -187,11 +187,11 @@ def refine(cands: list[dict], events: list[dict], duration: float) -> list[dict]
             c["hashtags"] = list(dict.fromkeys(tags + c.get("hashtags", [])))[:10]
             # Ventana según el tipo: el clip empieza cerca de la acción y acaba cuando termina
             if win:
-                a = win[0]["t"]; s0, e0 = a - 6, a + 18          # el cartel de victoria dura ~30 s: se enseñan 18
+                a = win[0]["t"]; s0, e0 = a - 20, a + 4          # importa más la jugada de antes que el cartel
             elif uniq:
-                a = uniq[-1]["t"]; s0, e0 = uniq[0]["t"] - 9, a + (8 if len(uniq) > 1 else 6)
+                a = uniq[-1]["t"]; s0, e0 = uniq[0]["t"] - 20, a + 4
             elif assists:
-                a = assists[0]["t"]; s0, e0 = a - 9, a + 6
+                a = assists[0]["t"]; s0, e0 = a - 18, a + 4
             else:
                 a = dead[0]["t"]; s0, e0 = a - 14, a + 4
             if dead and (uniq or assists) and not win:
