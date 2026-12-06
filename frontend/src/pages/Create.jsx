@@ -8,6 +8,7 @@ import { api, mediaUrl } from '../api.js';
 import { useApp } from '../context.js';
 import { Chips, ProgressBar, Spinner, Empty } from '../components/ui.jsx';
 import StylePicker from '../components/StylePicker.jsx';
+import RecipePanel from '../components/RecipePanel.jsx';
 import { LANGUAGES, fmtDate, fmtTime, isProcessing, parseTime, STATUS_LABEL } from '../util.js';
 
 const DURATIONS = [['auto', 'Auto'], ['corto', '<30s'], ['medio', '30–60s'], ['largo', '60–90s'], ['extra', '90s+']];
@@ -28,6 +29,17 @@ export default function Create() {
     range_start: '', range_end: '', hook: true, caption_style: 'impacto', layout: 'auto',
   });
   const [upload, setUpload] = useState(null); // null | 0..1
+  const [recipes, setRecipes] = useState([]);
+  const [recipeId, setRecipeId] = useState(null);
+  const [rcfg, setRcfg] = useState(null);
+  useEffect(() => {
+    if (demo) return;
+    api.recipes().then((rs) => { setRecipes(rs); if (rs[0]) pickRecipe(rs[0]); }).catch(() => {});
+  }, [demo]); // eslint-disable-line react-hooks/exhaustive-deps
+  function pickRecipe(r) {
+    setRecipeId(r.id); setRcfg(JSON.parse(JSON.stringify(r.config)));
+    setF((s) => ({ ...s, video_type: r.video_type, duration: r.duration, caption_style: r.config.subtitles.style, layout: r.config.layout }));
+  }
   const set = (k) => (v) => setF((s) => ({ ...s, [k]: v?.target ? v.target.value : v }));
 
   const pick = (fl) => {
@@ -54,6 +66,7 @@ export default function Create() {
     fd.append('name', f.name.trim() || (file ? file.name.replace(/\.[^.]+$/, '') : 'Vídeo enlazado'));
     ['language', 'duration', 'video_type', 'keywords', 'caption_style', 'layout'].forEach((k) => fd.append(k, f[k]));
     fd.append('hook', f.hook ? 'true' : 'false');
+    if (rcfg) fd.append('recipe', JSON.stringify(rcfg));
     fd.append('range_start', String(start));
     fd.append('range_end', String(end));
 
@@ -110,6 +123,8 @@ export default function Create() {
               </>
             )}
           </div>
+
+          {rcfg && <RecipePanel recipes={recipes} recipeId={recipeId} onPick={pickRecipe} cfg={rcfg} setCfg={setRcfg} />}
 
           <div className="or"><span>o pega un enlace</span></div>
           <label className="field link-field">

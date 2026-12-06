@@ -22,7 +22,7 @@ DEFAULTS = {
     "cuts": [], "slowmo": [], "speed": 1.0, "zoom": [], "texts": [],
     "words": None, "style": "impacto", "sub_pos": "low",
     "volume": 1.0, "music": None, "color": {"brightness": 0.0, "contrast": 1.0, "saturation": 1.0},
-    "fade": True,
+    "fade": True, "sfx": [], "denoise": False, "logo": None,
 }
 
 
@@ -48,8 +48,15 @@ def clean(edit: dict | None, clip: dict, duration: float) -> dict:
     e["texts"] = [{"text": str(t.get("text", ""))[:200], "t": _num(t.get("t", 0), 0, 3600, 0),
                    "d": _num(t.get("d", 3), 0.3, 60, 3), "x": _num(t.get("x", 0.5), 0, 1, 0.5),
                    "y": _num(t.get("y", 0.2), 0, 1, 0.2), "size": _num(t.get("size", 60), 16, 200, 60),
-                   "color": str(t.get("color", "#FFFFFF"))[:7], "box": bool(t.get("box", False))}
+                   "color": str(t.get("color", "#FFFFFF"))[:7], "box": bool(t.get("box", False)),
+                   "bg": (str(t["bg"])[:7] if t.get("bg") else None)}
                   for t in e["texts"] if str(t.get("text", "")).strip()]
+    e["sfx"] = [{"t": _num(s.get("t", 0), 0, 3600, 0), "kind": s.get("kind") if s.get("kind") in ("boom", "whoosh") else "boom"}
+                for s in (e.get("sfx") or [])][:12]
+    e["denoise"] = bool(e.get("denoise"))
+    lg = e.get("logo")
+    e["logo"] = ({"file": Path(str(lg.get("file", ""))).name, "pos": lg.get("pos") if lg.get("pos") in ("tl", "tr", "bl", "br") else "tr",
+                  "size": _num(lg.get("size", 0.14), 0.05, 0.4, 0.14)} if lg and lg.get("file") else None)
     c = e.get("color") or {}
     e["color"] = {"brightness": _num(c.get("brightness", 0), -0.5, 0.5, 0.0),
                   "contrast": _num(c.get("contrast", 1), 0.5, 2, 1.0),
@@ -115,7 +122,10 @@ def _text_events(texts: list[dict], W: int, H: int) -> tuple[str, str]:
         col = subtitles._bgr((t["color"].lstrip("#") + "FFFFFF")[:6])
         size = int(H * t["size"] / 1920 * (1 if H >= W else 1.4))
         tag = f"\\an5\\pos({int(W * t['x'])},{int(H * t['y'])})\\fs{size}\\c{col}\\fad(150,150)"
-        if t["box"]:
+        if t.get("bg"):
+            bc = subtitles._bgr((t["bg"].lstrip("#") + "000000")[:6])
+            tag += f"\\bord16\\3c{bc}\\4c{bc}\\shad0"
+        elif t["box"]:
             tag += "\\bord14\\3c&H96000000&\\4c&H96000000&"
         txt = subtitles._esc(t["text"]).replace("\n", "\\N")
         ev.append(f"Dialogue: 1,{subtitles._ts(t['t'])},{subtitles._ts(t['t'] + t['d'])},Txt,,0,0,0,,{{{tag}}}{txt}")
@@ -138,7 +148,8 @@ def build_ass(e: dict, words: list[dict], W: int, H: int) -> str:
 
 
 def render_edit(src: str, clip: dict, edit: dict, out: Path, info: dict, region=None,
-                words: list[dict] | None = None, music_path: str | None = None, on_progress=None) -> dict:
+                words: list[dict] | None = None, music_path: str | None = None, logo_path: str | None = None,
+                on_progress=None) -> dict:
     e = clean(edit, clip, info["duration"])
     OW, OH = SIZES.get(e["aspect"], SIZES["9:16"])
     pcs = pieces(e)
@@ -184,25 +195,54 @@ def render_edit(src: str, clip: dict, edit: dict, out: Path, info: dict, region=
     if ass:
         ass_path.write_text(ass, encoding="utf-8")
         chain.append(f"ass={ass_path.name}")
-    fc += f"[vo]{','.join(chain) if chain else 'null'}[vout]"
-
     cmd = [which("ffmpeg"), "-y", "-v", "error", "-progress", "pipe:1", "-nostats", "-ss", f"{max(0, base):.3f}",
            "-t", f"{last - base:.3f}", "-i", src]
+    idx = 1  # siguiente número de entrada de ffmpeg
+
+    lg = e["logo"]
+    if lg and logo_path:
+        cmd += ["-i", logo_path]
+        fc += f"[vo]{','.join(chain) if chain else 'null'}[vs];"
+        lw = int(OW * lg["size"])
+        m = int(OW * 0.04)
+        ox = f"{m}" if lg["pos"] in ("tl", "bl") else f"W-w-{m}"
+        oy = f"{m + int(OH * 0.04)}" if lg["pos"] in ("tl", "tr") else f"H-h-{m + int(OH * 0.1)}"
+        fc += f"[{idx}:v]scale={lw}:-1[lg];[vs][lg]overlay={ox}:{oy}[vout]"
+        idx += 1
+    else:
+        fc += f"[vo]{','.join(chain) if chain else 'null'}[vout]"
+
     maps = ["-map", "[vout]"]
-    if has_a or music_path:
-        fa = ""
-        if has_a:
-            fa += "".join(f"[a{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1,volume={e['volume']:.2f}[am];"
-        if music_path:
-            mv = _num((e.get("music") or {}).get("volume", 0.2), 0, 2, 0.2)
-            cmd += ["-stream_loop", "-1", "-i", music_path]
-            if has_a:
-                fa += f"[1:a]volume={mv:.2f},atrim=0:{total:.2f}[mu];[am][mu]amix=inputs=2:duration=first:normalize=0[mix];"
-            else:
-                fa += f"[1:a]volume={mv:.2f},atrim=0:{total:.2f}[mix];"
-            fa += "[mix]loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
+    mix_labels: list[str] = []
+    fa = ""
+    if has_a:
+        dn = "afftdn=nf=-28," if e["denoise"] else ""
+        fa += "".join(f"[a{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1,{dn}volume={e['volume']:.2f}[am];"
+        mix_labels.append("am")
+    if music_path:
+        mv = _num((e.get("music") or {}).get("volume", 0.2), 0, 2, 0.2)
+        cmd += ["-stream_loop", "-1", "-i", music_path]
+        fa += f"[{idx}:a]volume={mv:.2f},atrim=0:{total:.2f}[mu];"
+        mix_labels.append("mu")
+        idx += 1
+    for k, s in enumerate(e["sfx"]):
+        if s["kind"] == "whoosh":
+            src_f = "anoisesrc=d=0.55:c=pink:a=0.6:r=48000,highpass=f=600,afade=t=in:d=0.25,afade=t=out:st=0.25:d=0.3,volume=0.7"
         else:
-            fa += "[am]loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
+            src_f = "aevalsrc='0.95*sin(2*PI*(95-70*t)*t)*exp(-7*t)':d=0.6:s=48000"
+        cmd += ["-f", "lavfi", "-i", src_f]
+        ms = int(max(0, s["t"] - 0.05) * 1000)
+        fa += f"[{idx}:a]adelay={ms}|{ms}[sx{k}];"
+        mix_labels.append(f"sx{k}")
+        idx += 1
+    if mix_labels:
+        if len(mix_labels) > 1:
+            fa += "".join(f"[{x}]" for x in mix_labels) + \
+                  f"amix=inputs={len(mix_labels)}:duration={'first' if has_a else 'longest'}:normalize=0[mix];"
+            last_lab = "mix"
+        else:
+            last_lab = mix_labels[0]
+        fa += f"[{last_lab}]loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
         fc += ";" + fa
         maps += ["-map", "[aout]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
     cmd += ["-filter_complex", fc, *maps, "-t", f"{total:.3f}", *encoder_args(), "-movflags", "+faststart", out.name]

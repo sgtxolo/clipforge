@@ -8,7 +8,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import config, db, fortnite, highlights, llm, select_clips, transcribe
+from . import config, db, fortnite, highlights, llm, recipes, select_clips, transcribe
 from .media import download, extract_audio, probe
 from .render import render
 
@@ -121,10 +121,16 @@ def process_project(pid: str) -> None:
                                if gameplay else
                                "No he encontrado momentos que se entiendan solos con esa duración. "
                                "Prueba con otra duración o un tramo más largo.")
+        rc = s.get("recipe")
+        if rc:
+            cands = cands[: int(rc.get("max_clips") or 12)]
         ids = []
+        edits = {}
         for c in cands:
             cid = db.new_id()
             ids.append(cid)
+            if rc:  # la receta genera la edición automática de cada clip (se puede retocar en el editor)
+                edits[cid] = recipes.build_edit({**c, "id": cid}, rc, {"settings": s}, info)
             db.insert("clips", {
                 "id": cid, "project_id": pid, "start": c["start"], "end": c["end"],
                 "hook_start": c.get("hook_start"), "hook_end": c.get("hook_end"),
@@ -132,7 +138,7 @@ def process_project(pid: str) -> None:
                 "context_note": c.get("context_note"), "title": c["title"],
                 "description": c["description"], "hashtags": c["hashtags"], "text": c["text"],
                 "words": c["words"], "keywords": c["keywords"], "layout": "auto", "exports": {},
-                "status": "nuevo", "views": [],
+                "status": "nuevo", "views": [], "edit": edits.get(cid),
             })
         _set(pid, settings={**s, "learning": {"count": learning["count"], "reasons": learning["reasons"],
                                              "ai": llm.available()}})
@@ -147,7 +153,14 @@ def process_project(pid: str) -> None:
         for cid in top:
             def prev(cid=cid):
                 try:
-                    export_clip(cid, "9:16", s.get("caption_style") or "impacto", lay)
+                    if cid in edits:
+                        entry = edit_clip(cid, edits[cid])
+                        cc = db.get("clips", cid)
+                        ex = cc["exports"] or {}
+                        ex["preview"] = entry
+                        db.update("clips", cid, exports=ex)
+                    else:
+                        export_clip(cid, "9:16", s.get("caption_style") or "impacto", lay)
                 except Exception:  # noqa: BLE001
                     traceback.print_exc()
             _put(P_AUTO, prev)
@@ -215,12 +228,18 @@ def edit_clip(cid: str, edit: dict, job_id: str | None = None) -> dict:
         cand = config.DATA_DIR / "music" / Path(m["file"]).name
         mp = str(cand) if cand.exists() else None
 
+    lp = None
+    lg = (edit or {}).get("logo")
+    if lg and lg.get("file"):
+        cand = config.DATA_DIR / "brand" / Path(lg["file"]).name
+        lp = str(cand) if cand.exists() else None
+
     def prog(f):
         if job_id:
             JOBS[job_id]["progress"] = f
 
     r = editor.render_edit(p["video_path"], c, edit, out, info, region=(p["settings"] or {}).get("game_region"),
-                           words=c.get("words"), music_path=mp, on_progress=prog)
+                           words=c.get("words"), music_path=mp, logo_path=lp, on_progress=prog)
     entry = {"url": media_url(r["path"]) + f"?v={int(time.time())}", "thumb": media_url(r["thumb"]),
              "aspect": r["aspect"], "style": r["style"], "layout": r["layout"], "created": time.time(),
              "edited": True, "duration": r["duration"]}

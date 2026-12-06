@@ -317,3 +317,14 @@ textarea.input { resize: vertical; min-height: 80px; }
 .ed-tab { background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer; font: inherit; font-size: 13px; }
 .ed-tab.on { border-bottom-color: var(--accent); }
 .ed-tab:hover { color: var(--text); }
+
+/* ===== Recetas ===== */
+.recipe { margin-top: 18px; }
+.link-btn { display: inline-flex; align-items: center; gap: 6px; margin: 12px 0 4px; color: var(--muted); font-size: 14px; background: none; border: 0; cursor: pointer; }
+.rp-group { margin: 18px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.rp-row { border-bottom: 1px solid var(--line); padding: 10px 0; }
+.rp-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
+.rp-head > span { display: flex; flex-direction: column; gap: 2px; }
+.rp-head.dim { opacity: .55; }
+.rp-body { padding: 8px 0 4px; display: flex; flex-direction: column; gap: 10px; }
+.rp-num { width: 84px; }

@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, db, llm, pipeline, publisher, select_clips, subtitles, transcribe
+from . import config, db, llm, pipeline, publisher, recipes, select_clips, subtitles, transcribe
 
 db.init()
 publisher.start()
@@ -75,6 +75,7 @@ async def create_project(
     language: str = Form("es"), duration: str = Form("auto"), video_type: str = Form("podcast"),
     keywords: str = Form(""), hook: str = Form("true"), range_start: float = Form(0),
     range_end: float = Form(0), caption_style: str = Form("impacto"), layout: str = Form("auto"),
+    recipe: str = Form(""),
 ):
     if not file and not url.strip():
         raise HTTPException(400, "Sube un archivo o pega un enlace.")
@@ -90,11 +91,42 @@ async def create_project(
     db.insert("projects", {
         "id": pid, "name": name or (file.filename if file else url.strip()), "source": url.strip() or file.filename,
         "video_path": video_path, "status": "en cola", "progress": 0, "message": "En cola…",
-        "settings": _settings(language, duration, video_type, keywords, hook, range_start, range_end,
-                              caption_style, layout),
+        "settings": {**_settings(language, duration, video_type, keywords, hook, range_start, range_end,
+                                 caption_style, layout), **({"recipe": json.loads(recipe)} if recipe.strip() else {})},
     })
     pipeline.enqueue_project(pid)
     return db.get("projects", pid)
+
+
+@app.get("/api/recipes")
+def get_recipes():
+    return list(recipes.load_all().values())
+
+
+class RecipeBody(BaseModel):
+    config: dict
+
+
+@app.put("/api/recipes/{rid}")
+def put_recipe(rid: str, b: RecipeBody):
+    if rid not in recipes.PRESETS:
+        raise HTTPException(404, "Receta no encontrada")
+    recipes.save_override(rid, b.config)
+    return recipes.load_all()[rid]
+
+
+@app.post("/api/brand/logo")
+async def upload_logo(file: UploadFile = File(...)):
+    """Logo del kit de marca (PNG con transparencia recomendado): se pone como marca de agua."""
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+        raise HTTPException(400, "El logo debe ser PNG, JPG o WEBP")
+    d = config.DATA_DIR / "brand"
+    d.mkdir(exist_ok=True)
+    name = f"logo{ext}"
+    with open(d / name, "wb") as f:
+        shutil.copyfileobj(file.file, f)
+    return {"file": name, "url": f"/media/brand/{name}"}
 
 
 @app.get("/api/projects")

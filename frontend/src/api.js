@@ -98,6 +98,16 @@ export const api = {
       return d;
     });
   },
+  recipes: () => (demoMode ? blocked() : req('/api/recipes')),
+  uploadLogo(file) {
+    const fd = new FormData();
+    fd.append('file', file);
+    return fetch(getApiBase() + '/api/brand/logo', { method: 'POST', body: fd }).then(async (r) => {
+      const d = await r.json();
+      if (!r.ok) throw new Error(errorText(d, r.status));
+      return d;
+    });
+  },
   connections: () => (demoMode ? blocked() : req('/api/publish/connections')),
   disconnect: (p) => req(`/api/auth/${p}/disconnect`, { method: 'POST' }),
   schedule: () => (demoMode ? later(() => []) : req('/api/schedule')),
