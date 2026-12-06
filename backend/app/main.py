@@ -504,5 +504,5 @@ if DIST.exists():
     def spa(full_path: str):
         f = DIST / full_path
         if full_path and f.is_file():
-            return FileResponse(f)
-        return FileResponse(DIST / "index.html")
+            return FileResponse(f, headers={"Cache-Control": "no-cache"})
+        return FileResponse(DIST / "index.html", headers={"Cache-Control": "no-store"})
