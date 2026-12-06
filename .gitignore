@@ -51,3 +51,5 @@ npm-debug.log*
 Thumbs.db
 desktop.ini
 .DS_Store
+
+paquete-destino.txt

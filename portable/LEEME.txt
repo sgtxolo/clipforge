@@ -1,0 +1,20 @@
+CLIPFORGE - como usarlo
+
+1. Descomprime ClipForge-completo.zip en una carpeta con espacio (por ejemplo D:\).
+   Boton derecho > Extraer todo. No lo abras desde dentro del ZIP.
+2. Entra en la carpeta ClipForge y haz doble clic en iniciar.bat.
+   La primera vez tarda un poco. Si Windows avisa ("Windows protegio su PC"),
+   pulsa "Mas informacion" > "Ejecutar de todas formas".
+3. Se abre el navegador en http://127.0.0.1:8000
+4. No cierres la ventana negra mientras lo uses.
+
+Necesitas Windows 10 u 11 de 64 bits. No hace falta instalar nada.
+Con tarjeta NVIDIA va mas rapido; sin ella tambien funciona.
+
+Tus videos y clips se guardan en la carpeta "data". No la borres.
+
+CUENTAS (opcional): en Ajustes puedes poner tus claves de YouTube, TikTok,
+Claude y Pexels. Se guardan solo en tu ordenador.
+
+ACTUALIZAR: descarga ClipForge-actualizacion.zip, dejalo en la carpeta ClipForge
+(o en Descargas), cierra ClipForge y haz doble clic en actualizar.bat.
