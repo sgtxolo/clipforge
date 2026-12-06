@@ -181,7 +181,8 @@ def _mmss(t: float) -> str:
     return f"{int(t // 60)}:{int(t % 60):02d}"
 
 
-def propose(an: dict, words: list[dict], settings: dict, learning: dict | None = None) -> list[dict]:
+def propose(an: dict, words: list[dict], settings: dict, learning: dict | None = None,
+            forced: list[float] | None = None) -> list[dict]:
     t0, n, e = an["t0"], an["n"], an["e"]
     lo, hi, ideal = DURATIONS.get(settings.get("duration") or "auto", DURATIONS["auto"])
     if (settings.get("duration") or "auto") == "auto":
@@ -195,6 +196,12 @@ def propose(an: dict, words: list[dict], settings: dict, learning: dict | None =
     work = e.copy()
     gap = int(max(ideal * 0.8, 15) / STEP)
     picks: list[int] = []
+    for ft in sorted(forced or []):  # momentos confirmados (OCR): entran siempre
+        b = min(n - 1, max(0, int((ft - t0) / STEP)))
+        if all(abs(b - p) > gap for p in picks):
+            picks.append(b)
+            work[max(0, b - gap): b + gap] = -1
+    limit += len(picks)
     while len(picks) < limit:
         i = int(np.argmax(work))
         if work[i] < thr:

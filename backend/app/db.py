@@ -51,10 +51,27 @@ CREATE TABLE IF NOT EXISTS clips (
   created REAL
 );
 CREATE INDEX IF NOT EXISTS ix_clips_project ON clips(project_id);
+CREATE TABLE IF NOT EXISTS schedule (
+  id TEXT PRIMARY KEY,
+  clip_id TEXT,
+  export_key TEXT,
+  platform TEXT,
+  when_ts REAL,
+  title TEXT,
+  description TEXT,
+  hashtags TEXT,
+  privacy TEXT,
+  status TEXT,
+  error TEXT,
+  url TEXT,
+  attempts INTEGER DEFAULT 0,
+  created REAL
+);
+CREATE INDEX IF NOT EXISTS ix_schedule_when ON schedule(when_ts);
 """
 
 JSON_FIELDS = {"settings", "transcript", "scores", "explanations", "hashtags", "words",
-               "keywords", "exports", "views"}
+               "keywords", "exports", "views", "edit"}
 
 
 def conn() -> sqlite3.Connection:
@@ -66,6 +83,9 @@ def conn() -> sqlite3.Connection:
 def init() -> None:
     with conn() as c:
         c.executescript(SCHEMA)
+        cols = {r[1] for r in c.execute("PRAGMA table_info(clips)")}
+        if "edit" not in cols:  # migración: bases de datos creadas antes del editor
+            c.execute("ALTER TABLE clips ADD COLUMN edit TEXT")
 
 
 def _row(r: sqlite3.Row | None) -> dict | None:

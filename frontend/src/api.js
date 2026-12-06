@@ -85,6 +85,27 @@ export const api = {
   addViews: (id, body) => (demoMode ? blocked() : req(`/api/clips/${id}/views`, { method: 'POST', body })),
   exportClip: (id, body) => (demoMode ? blocked() : req(`/api/clips/${id}/export`, { method: 'POST', body })),
   job: (jobId) => req(`/api/jobs/${jobId}`),
+  getEdit: (id) => (demoMode ? blocked() : req(`/api/clips/${id}/edit`)),
+  saveEdit: (id, edit) => (demoMode ? blocked() : req(`/api/clips/${id}/edit`, { method: 'PUT', body: { edit } })),
+  renderEdit: (id, edit) => (demoMode ? blocked() : req(`/api/clips/${id}/edit/render`, { method: 'POST', body: { edit } })),
+  uploadMusic(file) {
+    if (demoMode) return blocked();
+    const fd = new FormData();
+    fd.append('file', file);
+    return fetch(getApiBase() + '/api/music', { method: 'POST', body: fd }).then(async (r) => {
+      const d = await r.json();
+      if (!r.ok) throw new Error(errorText(d, r.status));
+      return d;
+    });
+  },
+  connections: () => (demoMode ? blocked() : req('/api/publish/connections')),
+  disconnect: (p) => req(`/api/auth/${p}/disconnect`, { method: 'POST' }),
+  schedule: () => (demoMode ? later(() => []) : req('/api/schedule')),
+  addSchedule: (body) => (demoMode ? blocked() : req('/api/schedule', { method: 'POST', body })),
+  patchSchedule: (id, body) => (demoMode ? blocked() : req(`/api/schedule/${id}`, { method: 'PATCH', body })),
+  retrySchedule: (id) => req(`/api/schedule/${id}/retry`, { method: 'POST' }),
+  deleteSchedule: (id) => req(`/api/schedule/${id}`, { method: 'DELETE' }),
+  alerts: () => (demoMode ? later(() => []) : req('/api/alerts')),
   insights: () => (demoMode ? later(demo.insights) : req('/api/insights')),
 
   /** Multipart upload with progress (XHR so large files report progress). */

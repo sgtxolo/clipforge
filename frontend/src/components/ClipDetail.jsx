@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
-  X, ArrowLeft, Check, Ban, RotateCcw, Copy, Download, Save, Film, Info, GraduationCap, Eye, Play, Plus, FolderOpen,
+  X, ArrowLeft, Check, Ban, RotateCcw, Copy, Download, Save, Film, Info, GraduationCap, Eye, Play, Plus, FolderOpen, Scissors, CalendarPlus,
 } from 'lucide-react';
 import { api, downloadUrl, getApiBase, mediaUrl } from '../api.js';
 import { useApp } from '../context.js';
@@ -299,6 +300,7 @@ export default function ClipDetail({ clip, onClose, onPatched, onReload }) {
 
   const exportLabel = (key) => {
     if (key === 'preview') return 'Vista previa 9:16';
+    if (key === 'editado') return 'Clip editado';
     const e = clip.exports?.[key] || {};
     return [e.aspect, options.styles?.[e.style] || e.style, options.layouts?.[e.layout] || e.layout].filter(Boolean).join(' · ') || key;
   };
@@ -396,6 +398,10 @@ export default function ClipDetail({ clip, onClose, onPatched, onReload }) {
               {kw.length > 0 && <div className="kw">{kw.map((k) => <span className="pill" key={k}>{k}</span>)}</div>}
             </section>
 
+            <div className="row gap wrap">
+              <Link to={`/editor/${clip.id}`} className="btn btn-primary btn-sm"><Scissors size={15} /> Editar este clip</Link>
+              <Link to={`/calendario?clip=${clip.id}&key=${clip.exports?.editado ? 'editado' : 'preview'}`} className="btn btn-ghost btn-sm"><CalendarPlus size={15} /> Programar publicación</Link>
+            </div>
             <ExportPanel clip={clip} onReload={onReload} onWatch={setSel} exportLabel={exportLabel} />
             <ViewsPanel clip={clip} onPatched={onPatched} />
           </div>

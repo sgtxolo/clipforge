@@ -100,12 +100,17 @@ def process_project(pid: str) -> None:
                                     on_progress=lambda f: _set(pid, progress=0.6 + 0.05 * f,
                                                                message=f"Analizando acción… {int(f * 100)} %"))
             s["game_region"] = an.get("region")
-            cands = highlights.propose(an, tr["words"], s, learning)
-            if s.get("video_type") == "fortnite" and fortnite.available() and cands:
-                _set(pid, message="Leyendo avisos de Fortnite (eliminaciones, victoria)…")
-                cands = fortnite.refine(cands, src, an.get("region"), info["duration"],
-                                        on_progress=lambda f: _set(pid, progress=0.65 + 0.05 * f,
-                                                                   message=f"Leyendo avisos de Fortnite… {int(f * 100)} %"))
+            events, forced = [], None
+            if s.get("video_type") == "fortnite" and fortnite.available():
+                _set(pid, message="Leyendo todo el vídeo en busca de eliminaciones y victorias…")
+                events = fortnite.scan(src, r0, r1, an.get("region"),
+                                       on_progress=lambda f: _set(pid, progress=0.65 + 0.05 * f,
+                                                                  message=f"Leyendo avisos de Fortnite… {int(f * 100)} %"))
+                forced = fortnite.cluster_times(events)
+                s["fortnite_events"] = events
+            cands = highlights.propose(an, tr["words"], s, learning, forced)
+            if events:
+                cands = fortnite.refine(cands, events, info["duration"])
         else:
             cands = select_clips.propose(tr["words"], s, learning)
             if llm.available():
@@ -186,6 +191,55 @@ def enqueue_export(cid: str, aspect: str, style: str, layout: str, manual_x: flo
         JOBS[jid]["status"] = "renderizando"
         try:
             JOBS[jid]["result"] = export_clip(cid, aspect, style, layout, manual_x, jid)
+            JOBS[jid]["status"] = "listo"
+            JOBS[jid]["progress"] = 1.0
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            JOBS[jid]["status"] = "error"
+            JOBS[jid]["error"] = str(e)
+
+    _put(P_USER, job)
+    return jid
+
+def edit_clip(cid: str, edit: dict, job_id: str | None = None) -> dict:
+    from . import editor
+    c = db.get("clips", cid)
+    p = db.get("projects", c["project_id"])
+    out_dir = config.CLIPS / p["id"]
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"{cid}_editado.mp4"
+    info = probe(p["video_path"])
+    mp = None
+    m = (edit or {}).get("music")
+    if m and m.get("file"):
+        cand = config.DATA_DIR / "music" / Path(m["file"]).name
+        mp = str(cand) if cand.exists() else None
+
+    def prog(f):
+        if job_id:
+            JOBS[job_id]["progress"] = f
+
+    r = editor.render_edit(p["video_path"], c, edit, out, info, region=(p["settings"] or {}).get("game_region"),
+                           words=c.get("words"), music_path=mp, on_progress=prog)
+    entry = {"url": media_url(r["path"]) + f"?v={int(time.time())}", "thumb": media_url(r["thumb"]),
+             "aspect": r["aspect"], "style": r["style"], "layout": r["layout"], "created": time.time(),
+             "edited": True, "duration": r["duration"]}
+    c = db.get("clips", cid)
+    ex = c["exports"] or {}
+    ex["editado"] = entry
+    db.update("clips", cid, exports=ex, edit=edit)
+    return entry
+
+
+def enqueue_edit(cid: str, edit: dict) -> str:
+    jid = db.new_id()
+    JOBS[jid] = {"id": jid, "clip_id": cid, "status": "en cola", "progress": 0.0}
+
+    def job():
+        JOBS[jid]["status"] = "renderizando"
+        try:
+            JOBS[jid]["result"] = edit_clip(cid, edit, jid)
+            JOBS[jid]["result"]["key"] = "editado"
             JOBS[jid]["status"] = "listo"
             JOBS[jid]["progress"] = 1.0
         except Exception as e:  # noqa: BLE001

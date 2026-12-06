@@ -19,7 +19,7 @@ import numpy as np
 from . import media
 
 _ocr = None
-SAMPLE_EVERY = 3.0   # segundos entre fotogramas leídos
+SAMPLE_EVERY = 2.0   # segundos entre fotogramas leídos
 W = 640              # ancho al que se reduce el fotograma para leerlo (más ancho = más lento)
 
 # (tipo, patrón ya sin tildes, en mayúsculas). Se busca como subcadena del texto leído.
@@ -103,17 +103,24 @@ def scan(src: str, t0: float, t1: float, region=None, on_progress=None,
     return out
 
 
-def refine(cands: list[dict], src: str, region, duration: float, top: int = 12, on_progress=None) -> list[dict]:
-    """Confirma con OCR los mejores candidatos: sube kills/victorias, quita lobbies, recentra el corte."""
-    ordered = sorted(cands, key=lambda c: c["score"], reverse=True)
+def cluster_times(events: list[dict], gap: float = 14.0) -> list[float]:
+    """Centros de las rachas de eventos importantes (kills, victoria, muerte) para forzar clips en ellos."""
+    ts = sorted(e["t"] for e in events if e["kind"] in ("kill", "victoria", "muerte"))
+    out, cur = [], []
+    for t in ts:
+        if cur and t - cur[-1] > gap:
+            out.append(sum(cur) / len(cur)); cur = []
+        cur.append(t)
+    if cur:
+        out.append(sum(cur) / len(cur))
+    return out
+
+
+def refine(cands: list[dict], events: list[dict], duration: float) -> list[dict]:
+    """Aplica los eventos leídos a cada candidato: sube kills/victorias, quita lobbies, recentra el corte."""
     out = []
-    for n, c in enumerate(ordered):
-        if n >= top:
-            out.append(c)  # sin leer: se queda con la nota por audio/imagen
-            continue
-        ev = scan(src, c["start"], c["end"], region, every=SAMPLE_EVERY)
-        if on_progress:
-            on_progress((n + 1) / min(top, len(ordered)))
+    for c in sorted(cands, key=lambda c: c["score"], reverse=True):
+        ev = [e for e in events if c["start"] - 2 <= e["t"] <= c["end"] + 2]
         kills = [e for e in ev if e["kind"] == "kill"]
         # varias lecturas seguidas del mismo aviso = una sola eliminación
         uniq = []
@@ -126,7 +133,7 @@ def refine(cands: list[dict], src: str, region, duration: float, top: int = 12, 
         ex = c.setdefault("explanations", {})
         if lobby and not (uniq or win or dead):
             continue  # pantalla de espera: no es una jugada
-        bonus, title, tags = 0, None, ["#fortnite", "#fortniteclips"]
+        bonus, title, tags, anchor = 0, None, ["#fortnite", "#fortniteclips"], None
         if uniq:
             bonus += 18 * min(len(uniq), 3)
             nm = uniq[0]["text"]
@@ -143,10 +150,10 @@ def refine(cands: list[dict], src: str, region, duration: float, top: int = 12, 
             title = title or "🏆 Victoria Magistral"
             ex["tipo"] = (ex.get("tipo", "") if uniq else "Fortnite:") + " Victoria leída en pantalla."
             tags += ["#victoryroyale", "#win"]
-            anchor = win[0]["t"]
+            anchor = anchor or win[0]["t"]
         if dead and not (uniq or win):
             bonus += 8
-            title = f"😵 {dead[0]['text']}"
+            title = "😵 Te eliminan"
             ex["tipo"] = "Fortnite: aviso de que te eliminan leído en pantalla (momento de fail/susto)."
             tags += ["#fail"]
             anchor = dead[0]["t"]
@@ -158,8 +165,7 @@ def refine(cands: list[dict], src: str, region, duration: float, top: int = 12, 
             ns = max(0.0, min(anchor - 0.6 * dur, duration - dur))  # el evento a ~60 % del clip
             c["start"], c["end"] = ns, min(duration, ns + dur)
         else:
-            ex.setdefault("tipo", ex.get("tipo", ""))
-            ex["tipo"] = (ex["tipo"] + " No se ha leído ningún aviso de Fortnite aquí: puntuado solo por audio e imagen.").strip()
+            ex["tipo"] = (ex.get("tipo", "") + " No se ha leído ningún aviso de Fortnite aquí: puntuado solo por audio e imagen.").strip()
             c["score"] = max(0, c["score"] - 6)
         out.append(c)
     out.sort(key=lambda c: c["score"], reverse=True)

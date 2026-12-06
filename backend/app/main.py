@@ -1,6 +1,7 @@
 """API de ClipForge (FastAPI)."""
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
@@ -10,9 +11,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, db, llm, pipeline, select_clips, subtitles, transcribe
+from . import config, db, llm, pipeline, publisher, select_clips, subtitles, transcribe
 
 db.init()
+publisher.start()
 app = FastAPI(title="ClipForge")
 
 app.add_middleware(
@@ -223,9 +225,187 @@ def download(cid: str, key: str = "preview"):
     e = (c["exports"] or {}).get(key)
     if not e:
         raise HTTPException(404, "Ese formato aún no se ha exportado")
-    path = config.DATA_DIR / e["url"].removeprefix("/media/")
+    path = config.DATA_DIR / e["url"].split("?")[0].removeprefix("/media/")
     safe = "".join(ch for ch in c["title"] if ch.isalnum() or ch in " -_")[:60].strip() or "clip"
     return FileResponse(path, filename=f"{safe} ({e['aspect'].replace(':', 'x')}).mp4", media_type="video/mp4")
+
+
+@app.get("/api/clips/{cid}/edit")
+def get_edit(cid: str):
+    """Estado de edición del clip + datos para pintar el editor (vídeo original, palabras, duración)."""
+    from . import editor
+    c = db.get("clips", cid)
+    if not c:
+        raise HTTPException(404, "Clip no encontrado")
+    p = db.get("projects", c["project_id"])
+    ed = editor.clean(c.get("edit"), c, p["duration"] or c["end"])
+    return {"edit": ed, "clip": {"id": cid, "title": c["title"], "start": c["start"], "end": c["end"],
+                                  "words": c.get("words") or [], "project_id": p["id"]},
+            "video": pipeline.media_url(p["video_path"]), "duration": p["duration"],
+            "width": p["width"], "height": p["height"], "region": (p["settings"] or {}).get("game_region"),
+            "out_duration": round(editor.out_duration(ed), 2)}
+
+
+class EditBody(BaseModel):
+    edit: dict
+
+
+@app.put("/api/clips/{cid}/edit")
+def save_edit(cid: str, body: EditBody):
+    db.update("clips", cid, edit=body.edit)
+    return {"ok": True}
+
+
+@app.post("/api/clips/{cid}/edit/render")
+def render_edit_clip(cid: str, body: EditBody):
+    c = db.get("clips", cid)
+    if not c:
+        raise HTTPException(404, "Clip no encontrado")
+    db.update("clips", cid, edit=body.edit)
+    return {"job_id": pipeline.enqueue_edit(cid, body.edit)}
+
+
+@app.post("/api/music")
+async def upload_music(file: UploadFile = File(...)):
+    """Música propia (con licencia que tú tengas) para mezclar en los clips."""
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"):
+        raise HTTPException(400, "Formato de audio no admitido")
+    d = config.DATA_DIR / "music"
+    d.mkdir(exist_ok=True)
+    name = f"{db.new_id()}{ext}"
+    with open(d / name, "wb") as f:
+        shutil.copyfileobj(file.file, f)
+    return {"file": name, "name": file.filename}
+
+
+# ------------------------------------------------------------ publicación y calendario
+@app.get("/api/publish/connections")
+def publish_connections():
+    return publisher.status()
+
+
+@app.get("/api/auth/{platform}/start")
+def auth_start(platform: str):
+    from fastapi.responses import RedirectResponse
+    if platform not in ("youtube", "tiktok") or not publisher.configured(platform):
+        raise HTTPException(400, "Faltan las claves de esa plataforma en el archivo .env (mira el README).")
+    return RedirectResponse(publisher.auth_url(platform, db.new_id()))
+
+
+@app.get("/api/auth/{platform}/callback")
+def auth_callback(platform: str, code: str = "", error: str = ""):
+    from fastapi.responses import HTMLResponse
+    try:
+        if error or not code:
+            raise RuntimeError(error or "No se recibió el código de autorización")
+        publisher.finish_auth(platform, code)
+        msg, ok = "Conectado. Ya puedes cerrar esta pestaña y volver a ClipForge.", True
+    except Exception as e:  # noqa: BLE001
+        msg, ok = f"No se pudo conectar: {e}", False
+    return HTMLResponse(f"<meta charset='utf-8'><body style='font-family:sans-serif;background:#0b0d12;color:#fff;"
+                        f"padding:40px'><h2>{'✅' if ok else '⚠️'} {msg}</h2>")
+
+
+@app.post("/api/auth/{platform}/disconnect")
+def auth_disconnect(platform: str):
+    publisher.disconnect(platform)
+    return {"ok": True}
+
+
+class ScheduleBody(BaseModel):
+    clip_id: str
+    export_key: str
+    platform: str
+    when_ts: float | None = None
+    title: str | None = None
+    description: str | None = None
+    hashtags: list[str] | None = None
+    privacy: str | None = None
+
+
+def _sched_out(s: dict) -> dict:
+    c = db.get("clips", s["clip_id"]) or {}
+    e = ((c.get("exports") or {}).get(s["export_key"])) or {}
+    return {**s, "clip_title": c.get("title"), "thumb": e.get("thumb"), "video": e.get("url")}
+
+
+@app.get("/api/schedule")
+def schedule_list():
+    rows = db.query("SELECT * FROM schedule ORDER BY when_ts")
+    return [_sched_out(s) for s in rows]
+
+
+@app.post("/api/schedule")
+def schedule_add(b: ScheduleBody):
+    import time as _t
+    if b.platform not in publisher.PLATFORMS:
+        raise HTTPException(400, "Plataforma no admitida")
+    c = db.get("clips", b.clip_id)
+    if not c or b.export_key not in (c["exports"] or {}):
+        raise HTTPException(400, "Primero exporta ese clip (el calendario publica el MP4 ya exportado).")
+    ts = b.when_ts or publisher.next_free_slot(b.platform)
+    if ts < _t.time() - 60:
+        raise HTTPException(400, "Esa fecha ya ha pasado")
+    if publisher.day_taken(b.platform, ts):
+        raise HTTPException(409, "Ese día ya hay un clip programado en esa plataforma (máximo 1 al día).")
+    row = {"id": db.new_id(), "clip_id": b.clip_id, "export_key": b.export_key, "platform": b.platform,
+           "when_ts": ts, "title": b.title or c["title"], "description": b.description or c["description"],
+           "hashtags": b.hashtags if b.hashtags is not None else c["hashtags"], "privacy": b.privacy,
+           "status": "pendiente", "attempts": 0}
+    db.insert("schedule", {**row, "hashtags": json.dumps(row["hashtags"], ensure_ascii=False)})
+    return _sched_out(db.get("schedule", row["id"]))
+
+
+class SchedulePatch(BaseModel):
+    status: str | None = None
+    when_ts: float | None = None
+    title: str | None = None
+    description: str | None = None
+    privacy: str | None = None
+
+
+@app.patch("/api/schedule/{sid}")
+def schedule_patch(sid: str, b: SchedulePatch):
+    s = db.get("schedule", sid)
+    if not s:
+        raise HTTPException(404, "No encontrado")
+    f = {k: v for k, v in b.model_dump().items() if v is not None}
+    if "status" in f:
+        if f["status"] not in ("pendiente", "aprobado", "cancelado"):
+            raise HTTPException(400, "Estado no válido")
+        if s["status"] in ("publicando", "publicado"):
+            raise HTTPException(409, "Ya se está publicando o está publicado")
+        if f["status"] == "aprobado" and not publisher.connected(s["platform"]):
+            raise HTTPException(400, f"{publisher.PLATFORMS[s['platform']]} no está conectado. Conéctalo en Ajustes.")
+    if "when_ts" in f and publisher.day_taken(s["platform"], f["when_ts"], sid):
+        raise HTTPException(409, "Ese día ya hay un clip programado en esa plataforma (máximo 1 al día).")
+    db.update("schedule", sid, **f)
+    return _sched_out(db.get("schedule", sid))
+
+
+@app.post("/api/schedule/{sid}/retry")
+def schedule_retry(sid: str):
+    s = db.get("schedule", sid)
+    if not s or s["status"] != "error":
+        raise HTTPException(400, "Solo se pueden reintentar las publicaciones con error")
+    db.update("schedule", sid, status="aprobado", error=None, when_ts=min(s["when_ts"], __import__("time").time()))
+    return _sched_out(db.get("schedule", sid))
+
+
+@app.delete("/api/schedule/{sid}")
+def schedule_delete(sid: str):
+    s = db.get("schedule", sid)
+    if s and s["status"] == "publicando":
+        raise HTTPException(409, "Se está publicando ahora mismo")
+    db.delete("schedule", sid)
+    return {"ok": True}
+
+
+@app.get("/api/alerts")
+def alerts():
+    rows = db.query("SELECT * FROM schedule WHERE status='error' ORDER BY when_ts DESC")
+    return [_sched_out(s) for s in rows]
 
 
 @app.post("/api/clips/{cid}/reveal")
@@ -239,7 +419,7 @@ def reveal(cid: str, request: Request, key: str = "preview"):
     e = (c["exports"] or {}).get(key)
     if not e:
         raise HTTPException(404, "Ese formato aún no se ha exportado")
-    path = (config.DATA_DIR / e["url"].removeprefix("/media/")).resolve()
+    path = (config.DATA_DIR / e["url"].split("?")[0].removeprefix("/media/")).resolve()
     if os.name != "nt" or not path.exists():
         raise HTTPException(404, "No se puede abrir la carpeta")
     subprocess.Popen(["explorer", "/select,", str(path)])
