@@ -172,7 +172,7 @@ def refine(cands: list[dict], events: list[dict], duration: float) -> list[dict]
             c["start"], c["end"] = ns, min(duration, ns + dur)
         else:
             ex["tipo"] = (ex.get("tipo", "") + " No se ha leído ningún aviso de Fortnite aquí: puntuado solo por audio e imagen.").strip()
-            if c["score"] < 70:
+            if c["score"] < 80:
                 continue  # sin aviso en pantalla y sin mucha fuerza: relleno
             c["score"] = min(72, c["score"] - 6)
         c["end"] = min(duration, c["end"] + 3.0)  # un par de segundos más para ver cómo acaba la jugada

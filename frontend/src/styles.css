@@ -227,6 +227,10 @@ textarea.input { resize: vertical; min-height: 80px; }
   .player { max-height: 72vh; margin: 0 auto; }
 }
 .modal-body { overflow-x: hidden; }
+@media (max-width: 1100px) {
+  .modal-body { grid-template-columns: 1fr; }
+  .player-col { position: static; max-width: min(420px, 100%); margin: 0 auto; width: 100%; }
+}
 .modal-body > *, .info-col { min-width: 0; }
 @media (max-width: 760px) {
   .hide-mobile { display: none !important; } .show-mobile { display: inline-grid; }
@@ -310,7 +314,7 @@ textarea.input { resize: vertical; min-height: 80px; }
 .sched-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .banner-bad { background: #3a1414; border-color: #7a2a2a; color: #ffb4b4; margin-bottom: 14px; }
 .modal-back { position: fixed; inset: 0; background: rgba(0,0,0,.65); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
-.modal { width: min(520px, 100%); max-height: 92vh; overflow: auto; padding: 20px; }
+.modal-back .modal { width: min(520px, 100%); max-height: 92vh; overflow: auto; padding: 20px; }
 .alert-dot { font-style: normal; background: #ff5c5c; color: #fff; border-radius: 99px; font-size: 11px; padding: 1px 6px; margin-left: 6px; }
 .acct { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .acct > div { display: flex; flex-direction: column; gap: 2px; }
